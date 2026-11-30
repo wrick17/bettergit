@@ -101,6 +101,59 @@ test.skipIf(!playwright)('two-click file controls cancel safely and never arm or
   }
 })
 
+test.skipIf(!playwright)('Pull from… picks a fetched branch of the chosen remote, or pulls a typed name that is not fetched yet', async () => {
+  await page.evaluate(() => {
+    const w = window as any
+    const { createElement, createRoot, flushSync, PullFromDialog } = w.under
+    const hash = 'a'.repeat(40)
+    const branch = (fullRef: string) => ({ name: fullRef.replace(/^refs\/(heads|remotes)\//, ''), fullRef, hash, upstream: null, upstreamRef: null,
+      current: fullRef === 'refs/heads/main', remote: fullRef.startsWith('refs/remotes/'), ahead: 0, behind: 0, gone: false })
+    w.pullCalls = []
+    Object.assign(w.bettergit, {
+      remotes: async () => [{ name: 'origin', url: '' }, { name: 'upstream', url: '' }],
+      branches: async () => ['refs/heads/main', 'refs/remotes/origin/main', 'refs/remotes/origin/feat/x', 'refs/remotes/upstream/dev'].map(branch),
+      pullFrom: async (_repo: string, remote: string, name: string) => { w.pullCalls.push(`${remote} ${name}`) },
+    })
+    w.pullRoot = createRoot(document.getElementById('root'))
+    w.renderPull = () => flushSync(() => w.pullRoot.render(createElement(PullFromDialog, {
+      key: Math.random(), repo: '/pull-test', branch: 'main', run: async (_key: string, action: () => Promise<void>) => { await action(); return true },
+      onError: (error: unknown) => { throw error }, onClose: () => undefined,
+    })))
+    w.renderPull()
+  })
+  const rows = page.locator('.branch-choice.item')
+  const status = page.locator('#pull-from .pull-target')
+  const pull = page.getByRole('button', { name: 'Pull', exact: true })
+  const search = page.locator('#pull-from input[type="search"]')
+  const calls = () => page.evaluate(() => (window as any).pullCalls)
+  try {
+    // Only the chosen remote's branches, listed open, starting on the current branch's remote copy.
+    await page.waitForFunction(() => document.querySelectorAll('.branch-choice.item').length === 2)
+    expect(await rows.allInnerTexts()).toEqual([expect.stringContaining('origin/main'), expect.stringContaining('origin/feat/x')])
+    expect(await page.locator('.branch-choice.item.selected').innerText()).toContain('origin/main')
+    expect(await status.innerText()).toBe('Pulls origin/main into main.')
+    await search.fill('feat')
+    expect(await rows.count()).toBe(1)
+    await search.press('Enter')
+    expect(await search.inputValue()).toBe('')
+    expect(await status.innerText()).toBe('Pulls origin/feat/x into main.')
+    await pull.click()
+    expect(await calls()).toEqual(['origin feat/x'])
+
+    await page.evaluate(() => (window as any).renderPull())
+    await page.waitForFunction(() => document.querySelectorAll('.branch-choice.item').length === 2)
+    await page.locator('#pull-from select').selectOption('upstream')
+    expect(await rows.allInnerTexts()).toEqual([expect.stringContaining('upstream/dev')])
+    await search.fill('release/next')
+    expect(await rows.count()).toBe(0)
+    expect(await status.innerText()).toBe('Pulls upstream/release/next into main. It has not been fetched yet.')
+    await pull.click()
+    expect(await calls()).toEqual(['origin feat/x', 'upstream release/next'])
+  } finally {
+    await page.evaluate(() => (window as any).pullRoot.unmount())
+  }
+})
+
 test.skipIf(!playwright)('file and hunk destruction reaches Git only on the second click in a disposable repo', async () => {
   page.setDefaultTimeout(10000)
   const previousView = await page.evaluate(() => localStorage.getItem('bettergit.changesView'))

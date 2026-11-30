@@ -8,6 +8,7 @@ import { FindBar } from '../src/renderer/src/FindBar'
 import { clearHighlight, revealMatch, setFindQuery, setFindScope, useFindSource, watchFind } from '../src/renderer/src/find'
 import { mountEditor, typeKeys } from '../src/renderer/src/cm-editor'
 import { BranchChoices } from '../src/renderer/src/BranchPicker'
+import { PullFromDialog } from '../src/renderer/src/StashDialog'
 import type { Branch } from '../src/main/git/ops'
 import { setSyntaxThemes } from '../src/renderer/src/highlight'
 import { SettingsDialog } from '../src/renderer/src/Dialogs'
@@ -54,5 +55,5 @@ function Choices({ branches, query: initial }: { branches: Branch[]; query: stri
 }
 
 Object.assign(window, {
-  under: { IconButton, bufferedKey, lineColumnAt, setFindQuery, setFindScope, watchFind, typeKeys, setSyntaxThemes, EditorState, EditorSelection, createElement, flushSync, createRoot, EditableDiff, FindBar, FindDiff, revealMatch, clearHighlight, mountedEditors, SettingsDialog, applyAppearance, DiffView, ChangesView, setDiffLayout, setContextLines, setIgnoreWhitespace, ActiveDiff, StrictMode, App, markAllRead, notify, parseNotifications, UpdateStatus, NotificationHub, mountEditor, Choices, hasUnsavedStagedDrafts, ActionMenu },
+  under: { IconButton, bufferedKey, lineColumnAt, setFindQuery, setFindScope, watchFind, typeKeys, setSyntaxThemes, EditorState, EditorSelection, createElement, flushSync, createRoot, EditableDiff, FindBar, FindDiff, revealMatch, clearHighlight, mountedEditors, SettingsDialog, applyAppearance, DiffView, ChangesView, setDiffLayout, setContextLines, setIgnoreWhitespace, ActiveDiff, StrictMode, App, markAllRead, notify, parseNotifications, UpdateStatus, NotificationHub, mountEditor, Choices, hasUnsavedStagedDrafts, ActionMenu, PullFromDialog },
 })

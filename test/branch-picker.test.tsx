@@ -107,6 +107,8 @@ test('sections list refs flat by whole name, count them, and filter every sectio
   // Filtering opens matching sections, lists whole names, and hides sections without a match.
   expect(labels(refs.flattenRows(sections, 'TOPIC', new Set()))).toEqual(['1:Remotes(2)', '2:origin/Topic/Long-Name', '2:upstream/Topic/Long-Name', '1:Stashes(1)', '2:WIP on main: topic', '1:Worktrees(…)'])
   expect(labels(refs.flattenRows(sections, 'topic', new Set(['s:remote'])))[0]).toBe('1:Remotes(2)+')
+  // Pull from… lists only one remote's branches: they show open, without an empty Branches section.
+  expect(labels(refs.flattenRows(refs.buildSections({ branches: branches.slice(1, 2) }), '', new Set()))).toEqual(['1:Remotes(1)', '2:origin/Topic/Long-Name'])
 })
 
 test('the picker opens on the checked-out branch even when it is nested and sorts last, and a query starts on its first match', async () => {

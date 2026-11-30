@@ -58,8 +58,9 @@ export function buildSections({ branches, head, tags, stashes, worktrees, hidden
   const sections = [
     ...(head === undefined ? [] : [section('head', 'Starting point', [entry('i:HEAD', 'Current HEAD', { kind: 'head', selection: head },
       { detail: head ? head.hash.slice(0, 7) : 'Create a commit first', disabled: !head })], true)]),
-    section('local', 'Branches', local.map(branchEntry), true),
-    section('remote', 'Remotes', remote.map(branchEntry), false, new Set(remote.map((branch) => branch.name.split('/')[0])).size),
+    // A list of only remote branches, as Pull from… shows, opens on them instead of an empty Branches section.
+    ...(local.length || !remote.length ? [section('local', 'Branches', local.map(branchEntry), true)] : []),
+    section('remote', 'Remotes', remote.map(branchEntry), !local.length, new Set(remote.map((branch) => branch.name.split('/')[0])).size),
     ...(concealed.length ? [section('hidden', 'Hidden', concealed.map(branchEntry))] : []),
   ]
   if (tags !== undefined) sections.push(section('tag', 'Tags', tags && tags.map((tag) => entry(`i:${tag.fullRef}`, tag.name, { kind: 'tag', tag }))))
