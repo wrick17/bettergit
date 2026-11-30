@@ -2,6 +2,18 @@
 
 Each release publishes its section below as the GitHub Release notes. Add the section before you push the `v<version>` tag.
 
+## [0.1.28] - 2026-11-30
+
+### New
+- Pop and Drop a stash from its row in History, beside Apply. Each acts only on the stash History listed, and Drop asks first. (#82)
+- Force delete a local branch with unmerged commits. Delete still tries the safe delete first. If Git refuses, a second confirmation names the branch's tip commit, so you can get it back, before the branch is deleted. (#81)
+
+### Changed
+- Background fetch is one setting with a Never option, in place of the checkbox and the interval list. (#80)
+
+### Improved
+- In Settings, a checkbox with a note lines up with its title instead of the middle of the title and note.
+
 ## [0.1.27] - 2026-11-25
 
 ### New

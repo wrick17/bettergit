@@ -160,6 +160,7 @@ export const REPO_WORKING_LABELS: Record<string, string> = {
   stash: 'Stashing…',
   pop: 'Popping stash…',
   apply: 'Applying stash…',
+  drop: 'Dropping stash…',
   stage: 'Staging…',
   unstage: 'Unstaging…',
   discard: 'Discarding…',

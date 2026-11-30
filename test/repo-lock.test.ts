@@ -643,6 +643,24 @@ test('background fetch keeps its schedule through config writes and fetches repo
 })
 
 
+// Choosing Never stops a scheduled sweep mid-way, even while a repo's preflight is pending: no further fetch starts.
+// An explicit run still fetches.
+test('stopping background fetch halts a scheduled sweep that is already running', async () => {
+  const repos = [lockPath('stop-a'), lockPath('stop-b')]
+  const fetched: string[] = []
+  let stop = () => {}
+  const { BackgroundFetcher } = await load('../src/main/background.ts', {
+    electron: { powerMonitor: { getSystemIdleTime: () => 0 } }, './repo-lock': locks,
+    './git/status': { readStatus: async () => { stop(); return { upstream: 'origin/main' } } },
+    './git/ops': { fetchAll: async (canonical: string) => { fetched.push(canonical) } },
+  }, '', { setInterval, clearInterval }) as typeof import('../src/main/background')
+  const fetcher = new BackgroundFetcher({ enabled: true, intervalMinutes: 1, idleThresholdSeconds: 60, repos: async () => repos, onReport() {} })
+  stop = () => fetcher.stop()
+  expect((await fetcher.runOnce(true))!.fetched).toEqual([])
+  expect(fetched).toEqual([])
+  expect((await fetcher.runOnce())!.fetched).toEqual(repos)
+})
+
 test('background fetch backs off lock and network failures, reports once until recovery, and deduplicates aliases', async () => {
   const repo = lockPath('backoff-source')
   const alias = repo + '-alias'

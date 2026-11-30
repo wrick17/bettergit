@@ -24,6 +24,8 @@ interface Options {
 export class BackgroundFetcher {
   private timer: ReturnType<typeof setInterval> | null = null
   private running = false
+  // Set by stop(), so a scheduled sweep already running fetches no further repos once the user turns fetching off.
+  private stopped = false
   private failures = new Map<string, { attempts: number; next: number; reported: boolean }>()
 
   constructor(private options: Options) {}
@@ -31,17 +33,19 @@ export class BackgroundFetcher {
   start() {
     this.stop()
     if (!this.options.enabled) return
+    this.stopped = false
     // runOnce reports its own failures; one that escapes (the report send) must not become an unhandled rejection.
-    this.timer = setInterval(() => void this.runOnce().catch((failure) => console.error('Background fetch failed:', failure)), this.options.intervalMinutes * 60_000)
+    this.timer = setInterval(() => void this.runOnce(true).catch((failure) => console.error('Background fetch failed:', failure)), this.options.intervalMinutes * 60_000)
   }
 
   stop() {
+    this.stopped = true
     if (this.timer) clearInterval(this.timer)
     this.timer = null
   }
 
-  // Skips the run if a previous one is still going or the user has been idle too long.
-  async runOnce(): Promise<FetchReport | null> {
+  // Skips the run if a previous one is still going or the user has been idle too long. stop() halts only scheduled runs.
+  async runOnce(scheduled = false): Promise<FetchReport | null> {
     if (this.running) return null
     const startedAt = Date.now()
     if (powerMonitor.getSystemIdleTime() > this.options.idleThresholdSeconds) {
@@ -57,6 +61,7 @@ export class BackgroundFetcher {
       })
       const seen = new Set<string>()
       for (const repo of repos) {
+        if (scheduled && this.stopped) break
         let canonical = repo
         try {
           canonical = canonicalRepoPath(repo)
@@ -77,6 +82,7 @@ export class BackgroundFetcher {
               report.skipped.push({ repo, reason: 'no remote' })
               return
             }
+            if (scheduled && this.stopped) return
             await fetchAll(lockedRepo)
             this.failures.delete(canonical)
             report.fetched.push(repo)

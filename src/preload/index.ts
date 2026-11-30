@@ -68,7 +68,7 @@ const api = {
   branches: (repo: string) => invoke('repo:branches', repo) as Promise<Branch[]>,
   switchBranch: (repo: string, selection: BranchSelection) => invoke('repo:switch', repo, selection) as Promise<void>,
   createBranch: (repo: string, name: string, base: BranchSelection) => invoke('repo:create-branch', repo, name, base) as Promise<void>,
-  deleteBranch: (repo: string, branch: BranchSelection) => invoke('repo:delete-branch', repo, branch) as Promise<void>,
+  deleteBranch: (repo: string, branch: BranchSelection, force?: boolean) => invoke('repo:delete-branch', repo, branch, force) as Promise<{ unmerged: { tip: string; into: string } | null }>,
   // A remote branch from the refreshed list, deleted on its remote only if it still points at the commit shown.
   deleteRemoteBranch: (repo: string, branch: BranchSelection) => invoke('repo:delete-remote-branch', repo, branch) as Promise<void>,
   renameBranch: (repo: string, branch: BranchSelection, name: string) => invoke('repo:rename-branch', repo, branch, name) as Promise<void>,
