@@ -2,6 +2,11 @@
 
 Each release publishes its section below as the GitHub Release notes. Add the section before you push the `v<version>` tag.
 
+## [0.1.29] - 2026-11-30
+
+### Improved
+- Pull from… lists the chosen remote's fetched branches with a search box, in place of a plain text field. Pick a branch, or type the name of one that has not been fetched yet, and the dialog shows what it will pull. (#84)
+
 ## [0.1.28] - 2026-11-30
 
 ### New

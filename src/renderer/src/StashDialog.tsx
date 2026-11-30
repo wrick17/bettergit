@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import type { Stash } from '../../main/git/ops'
+import type { Branch, Stash } from '../../main/git/ops'
+import { BranchChoices } from './BranchPicker'
 import type { Run } from './RepoMenu'
 import { confirmOverBlur } from './confirm'
 import { useDialogFocus } from './Dialogs'
@@ -74,21 +75,34 @@ export function PullFromDialog({ repo, branch, run, onError, onClose }: {
 }) {
   const [remotes, setRemotes] = useState<string[]>([])
   const [remote, setRemote] = useState('')
+  const [fetched, setFetched] = useState<Branch[]>([])
   const [name, setName] = useState(branch)
+  const [query, setQuery] = useState('')
+  const [active, setActive] = useState<string | null>(null)
+  const id = useId()
   const busy = useRepoBusy(repo)
-  // A typed branch name survives a stray Escape or scrim click until the user confirms discarding it.
-  const requestClose = async () => { if (name === branch || await confirmOverBlur('Discard this pull?')) onClose() }
+  // The remote's fetched branches. A query matching none of them names the branch itself, since the pull fetches it.
+  const prefix = `refs/remotes/${remote}/`
+  const choices = useMemo(() => fetched.filter((item) => item.fullRef.startsWith(prefix)), [fetched, prefix])
+  const typed = query.trim()
+  const target = typed && !choices.some((item) => item.name.toLowerCase().includes(typed.toLowerCase())) ? typed : name
+  // A picked or typed branch survives a stray Escape or scrim click until the user confirms discarding it.
+  const requestClose = async () => { if ((target === branch && !typed) || await confirmOverBlur('Discard this pull?')) onClose() }
 
   useEffect(() => {
     api.remotes(repo).then((list) => {
       setRemotes(list.map((item) => item.name))
       setRemote(list[0]?.name ?? '')
     }).catch(onError)
+    api.branches(repo).then(setFetched).catch(onError)
   }, [repo])
+
+  // The highlight follows the chosen branch, so it starts on the current branch's remote copy when there is one.
+  useEffect(() => { setActive(`i:${prefix}${name}`) }, [prefix])
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
-    if (await run('pull', () => api.pullFrom(repo, remote, name.trim()))) onClose()
+    if (await run('pull', () => api.pullFrom(repo, remote, target))) onClose()
   }
 
   return (
@@ -99,7 +113,7 @@ export function PullFromDialog({ repo, branch, run, onError, onClose }: {
       footer={(
         <>
           <button type="button" className="ghost" onClick={requestClose}>Cancel</button>
-          <button type="submit" form="pull-from" className="primary" disabled={busy !== null || !remote || !name.trim()} aria-busy={busy === 'pull' || undefined}>
+          <button type="submit" form="pull-from" className="primary" disabled={busy !== null || !remote || !target} aria-busy={busy === 'pull' || undefined}>
             {busy === 'pull' && <Icon name="loader" className="action-spin" />}
             {busy === 'pull' ? REPO_WORKING_LABELS.pull : 'Pull'}
           </button>
@@ -113,10 +127,21 @@ export function PullFromDialog({ repo, branch, run, onError, onClose }: {
             {remotes.map((item) => <option key={item}>{item}</option>)}
           </select>
         </label>
-        <label className="field">
+        <div className="field">
           <span>Branch</span>
-          <input value={name} onChange={(event) => setName(event.target.value)} autoFocus />
-        </label>
+          <BranchChoices id={id} branches={choices} query={query} active={active} disabled={busy !== null}
+            onQuery={(value) => { setQuery(value); setActive(null) }} onActive={setActive}
+            onPick={(item) => {
+              if (item.kind !== 'branch') return
+              setName(item.branch.fullRef.slice(prefix.length))
+              setQuery('')
+              setActive(`i:${item.branch.fullRef}`)
+            }} />
+          <p className="dialog-sub pull-target" role="status">
+            {remote ? `Pulls ${remote}/${target || '…'} into ${branch || 'HEAD'}.` : 'Add a remote first.'}
+            {target && target === typed ? ' It has not been fetched yet.' : ''}
+          </p>
+        </div>
       </form>
     </Sheet>
   )
