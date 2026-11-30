@@ -943,16 +943,16 @@ console.log('file pick opening cases passed')
   window.bettergit.history = history
 }
 
-// A stash row's menu offers Apply, its diff and copies, never Pop, Drop or commit actions, and applies the stash it listed.
+// A stash row's menu offers Apply, Pop, Drop, its diff and copies, never commit actions, and acts on the stash it listed.
 {
   const actions = []
   window.bettergit.stashAction = (...args) => { actions.push(args); return Promise.resolve() }
   const commit = { hash: 'S', parents: ['B'], refs: [], author: 'x', email: '', date: 0, subject: 'On main: s', stash: 'stash@{1}' }
   const input = { repo: '/repo', commit, message: 'On main: s', head: 'H', branch: 'main', refs: { branches: [], remotes: [] }, upstream: 'origin/main', webBase: 'https://example.com/o/r', onOpenChanges() {}, onCompare() {}, onError: (error) => { throw error } }
   const items = commitItems(input, { setPrompt() {}, setNotice() {}, pending: null })
-  assert.deepEqual(items.map((item) => item.key), ['apply', 'changes', 'hash', 'message'])
-  items.find((item) => item.key === 'apply').onClick(); await flush()
-  assert.deepEqual(actions, [['/repo', 'apply', 'stash@{1}', 'S']])
+  assert.deepEqual(items.map((item) => item.key), ['apply', 'pop', 'drop', 'changes', 'hash', 'message'])
+  for (const key of ['apply', 'pop']) { items.find((item) => item.key === key).onClick(); await flush() }
+  assert.deepEqual(actions, [['/repo', 'apply', 'stash@{1}', 'S'], ['/repo', 'pop', 'stash@{1}', 'S']])
   assert.deepEqual([['apply:stash@{1}'], ['pop:stash@{0}']].map(([pending]) => { const [item] = commitItems(input, { setPrompt() {}, setNotice() {}, pending }); return [item.label, item.busy, !!item.blocked] }),
     [['Applying stash…', true, false], ['Apply Stash', false, true]])
   delete window.bettergit.stashAction

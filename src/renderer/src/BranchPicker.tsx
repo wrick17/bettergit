@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import type { Branch, BranchSelection, Stash, Tag, Worktree } from '../../main/git/ops'
 import { buildSections, flattenRows, parentIndex, type RefItem, type Row } from './branch-tree'
 import { confirmOverBlur } from './confirm'
+import { deleteLocalBranch } from './delete-branch'
 import { useDialogFocus } from './Dialogs'
 import { Icon } from './Icons'
 import { ActionMenu, type BarItem } from './OverflowBar'
@@ -288,10 +289,10 @@ export function BranchPicker({ repo, branches, headHash, conflicts, onRefresh, o
   }
   // Switching and creating end the picker's job, so success closes it. A branch menu write passes `done` instead and
   // keeps the picker open on the refreshed list.
-  const run = async (key: string, action: () => Promise<unknown>, done?: () => void) => {
-    if (inFlight.current) return
+  const run = async (key: string, action: () => Promise<unknown>, done?: () => void): Promise<boolean> => {
+    if (inFlight.current) return false
     const reason = blockedReason(busyKey(repo))
-    if (reason) return setError(reason)
+    if (reason) { setError(reason); return false }
     inFlight.current = true
     setSubmitting(true)
     setError(null)
@@ -300,7 +301,7 @@ export function BranchPicker({ repo, branches, headHash, conflicts, onRefresh, o
       onError: (failure) => { failed = true; setError(failureReason(failure)); notifyFailure('A branch action', failure, repo) },
       reload: onChanged,
     })
-    if (ok && !done) return onClose()
+    if (ok && !done) { onClose(); return true }
     if (ok) done!()
     else if (!failed) setError(blockedReason(busyKey(repo)) ?? 'The branch action could not start. Try again.')
     // Refusals may mean the selection became stale. Keep the name and selected identity until the user picks again.
@@ -311,6 +312,7 @@ export function BranchPicker({ repo, branches, headHash, conflicts, onRefresh, o
       inFlight.current = false
       setSubmitting(false)
     }
+    return ok
   }
   const baseLabel = base.fullRef === 'HEAD' ? 'Current HEAD'
     : branches.find((branch) => branch.fullRef === base.fullRef)?.name ?? base.fullRef
@@ -336,11 +338,8 @@ export function BranchPicker({ repo, branches, headHash, conflicts, onRefresh, o
     else if (item.kind === 'stash') void run(`apply:${item.stash.ref}`, () => api.stashAction(repo, 'apply', item.stash.ref))
     else if (item.kind === 'worktree' && onOpenRepo) { onOpenRepo(item.worktree.path); onClose() }
   }
-  const remove = async (branch: Branch) => {
-    if (!(await confirmOverBlur(`Delete the local branch ${branch.name}?\n\nGit refuses if it has commits not merged into its upstream, or into HEAD when it has none. No remote branch is deleted.`))) return
-    void run('delete-branch', () => api.deleteBranch(repo, identity(branch)),
-      () => setHiddenBranches(repo, hiddenBranches(repo).filter((ref) => ref !== branch.fullRef)))
-  }
+  // The picker stays open on the refreshed list.
+  const remove = (branch: Branch) => deleteLocalBranch(repo, branch.name, identity(branch), (key, action) => run(key, action, () => {}))
   const rename = () => {
     if (!target || !newName || newName === target.name) return
     const renamed = newName

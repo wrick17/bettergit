@@ -215,11 +215,11 @@ describe('history and diffs', () => {
       expect(await changes(b)).toEqual([['a.txt', 'modified'], ['new.txt', 'added']])
       expect(await commitDetails(dir, b)).toMatchObject({ parents: [c2], stats: { files: 2, additions: 2, deletions: 1 } })
 
-      // Apply acts only on the stash History listed. Pop and drop never take a commit, and every call takes only a real stash
-      // action and a stash@{n} name.
-      await expect(stashAction(dir, 'apply', 'stash@{0}', a)).rejects.toThrow('changed since History listed it')
+      // Apply, pop and drop act only on the stash History listed, and every call takes only a real stash action and a
+      // stash@{n} name. A refused pop or drop keeps every stash.
+      for (const action of ['apply', 'pop', 'drop'] as const) await expect(stashAction(dir, action, 'stash@{0}', a)).rejects.toThrow('changed since History listed it')
       await expect(stashAction(dir, 'apply', 'stash@{0}', 'HEAD')).rejects.toThrow('Invalid commit hash.')
-      for (const action of ['pop', 'drop'] as const) await expect(stashAction(dir, action, 'stash@{0}', b)).rejects.toThrow('Only Apply')
+      expect((await readStashes(dir)).map((stash) => stash.message)).toEqual(['On main: B', 'On side: A'])
       await expect(stashAction(dir, 'show' as 'pop', 'stash@{0}')).rejects.toThrow('Unknown stash action')
       for (const ref of ['stash@{0}^', '--index', 'HEAD']) await expect(stashAction(dir, 'apply', ref)).rejects.toThrow('Invalid stash')
       await stashAction(dir, 'apply', 'stash@{0}', b)
@@ -1538,10 +1538,27 @@ describe('branch picker operations with real Git', () => {
   test('branch menu writes act on the exact local branch shown, never force, overwrite, self-track or touch the remote', async () => {
     const { dir, base, tip } = await fixture()
     const topic = await select(dir, 'refs/heads/local-base')
-    // Unmerged into HEAD with no upstream: the safe delete refuses and keeps the commit. So do the checked-out branch and
-    // an identity whose commit changed since it was shown.
-    await expect(deleteBranch(dir, topic)).rejects.toThrow()
+    // Unmerged into HEAD with no upstream: the safe delete refuses, keeps the commit and names its tip. So do the checked-out
+    // branch and an identity whose commit changed since it was shown.
+    expect(await deleteBranch(dir, topic)).toEqual({ unmerged: { tip: tip.slice(0, 7), into: 'HEAD' } })
     expect(await sha(dir, 'refs/heads/local-base')).toBe(tip)
+    await expect(deleteBranch(dir, topic, 'yes')).rejects.toThrow('Invalid force flag')
+    // With force, after the user confirmed, the same refusal deletes the branch with -D.
+    await git(dir, ['branch', 'extra', tip])
+    const extra = await select(dir, 'refs/heads/extra')
+    expect((await deleteBranch(dir, extra)).unmerged).not.toBeNull()
+    // Forced, it still deletes only at the confirmed commit, then drops the branch's settings as git branch -D does.
+    await expect(deleteBranch(dir, { ...extra, hash: base }, true)).rejects.toThrow('disappeared or changed')
+    // A bisect (or rebase) that will check the branch out again keeps it, as git branch -D would.
+    writeFileSync(path.join(dir, '.git', 'BISECT_START'), 'extra\n')
+    await expect(deleteBranch(dir, extra, true)).rejects.toThrow('in use')
+    unlinkSync(path.join(dir, '.git', 'BISECT_START'))
+    await git(dir, ['config', 'branch.extra.remote', 'origin'])
+    expect(await deleteBranch(dir, extra, true)).toEqual({ unmerged: null })
+    expect((await readBranches(dir)).some((entry) => entry.fullRef === 'refs/heads/extra')).toBe(false)
+    expect(await git(dir, ['config', '--get-regexp', '^branch\\.extra\\.']).catch(() => '')).toBe('')
+    await git(dir, ['branch', 'extra', tip])
+    expect(await deleteBranch(dir, await select(dir, 'refs/heads/extra'), true)).toEqual({ unmerged: null })
     await expect(deleteBranch(dir, await select(dir, 'refs/heads/main'))).rejects.toThrow('checked out')
     await expect(renameBranch(dir, { ...topic, hash: base }, 'stale')).rejects.toThrow('disappeared or changed')
     await expect(setUpstream(dir, topic, topic)).rejects.toThrow('itself')

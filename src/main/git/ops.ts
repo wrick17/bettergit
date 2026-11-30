@@ -144,7 +144,7 @@ export async function commit(repo: string, message: string, amend = false, noVer
   const args = ['commit', ...(keep ? ['--no-edit'] : ['--cleanup=strip', '-F', '-'])]
   if (amend) args.push('--amend')
   if (noVerify) args.push('--no-verify')
-  await git(repo, args, keep ? {} : { input: message })
+  await stashWrite(repo, args, keep ? {} : { input: message })
 }
 
 export async function readBranches(repo: string): Promise<Branch[]> {
@@ -361,14 +361,39 @@ async function localBranch(repo: string, branches: Branch[], selection: BranchSe
   return branch
 }
 
-// Never forced and never pushed. Git's -d itself refuses a branch with commits not merged into its upstream, or into HEAD
-// when it has none, so no work is lost.
-export async function deleteBranch(repo: string, selection: BranchSelection): Promise<void> {
+// Never pushed. Without `force`, Git's -d refuses a branch with commits not merged into its upstream, or into HEAD when it
+// has none. That refusal returns `unmerged`, with the tip's short hash, so the user can confirm a forced delete (-D).
+export async function deleteBranch(repo: string, selection: BranchSelection, force: unknown = false): Promise<{ unmerged: { tip: string; into: string } | null }> {
+  if (typeof force !== 'boolean') throw new Error('Invalid force flag.')
   const branch = await localBranch(repo, await readBranches(repo), selection)
   if (branch.current) throw new Error(`${branch.name} is checked out. Switch to another branch before deleting it.`)
   const elsewhere = (await readWorktrees(repo)).find((worktree) => worktree.branch === branch.name)
   if (elsewhere) throw new Error(`${branch.name} is checked out in ${elsewhere.path}. Nothing was deleted.`)
-  await git(repo, ['branch', '--delete', '--', branch.name])
+  if (force) {
+    // update-ref skips git branch -D's own refusal of a branch a rebase or bisect in another worktree will check out again.
+    if ((await branchesInUse(repo)).has(branch.name.toLowerCase())) throw new Error(`${branch.name} is in use by a rebase, bisect or symbolic ref. Nothing was deleted.`)
+    // Deletes only at the commit the user confirmed, and its reflog with it. Then the config cleanup git branch -D does.
+    if (!(await gitOk(repo, ['update-ref', '--no-deref', '-d', branch.fullRef, branch.hash]))) {
+      throw new Error(`${branch.name} changed since you confirmed. Nothing was deleted. Refresh and try again.`)
+    }
+    const section = `branch.${branch.name}`
+    try {
+      await git(repo, ['config', '--local', '--remove-section', section])
+    } catch (error) {
+      const absent = error instanceof GitError && error.code === 128 && error.stderr.replace(/\n+$/, '') === `fatal: no such section: ${section}`
+      if (!absent) throw new Error(`${branch.name} was deleted, but its settings in ${section} were left: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    return { unmerged: null }
+  }
+  try {
+    await git(repo, ['branch', '--delete', '--', branch.name])
+    return { unmerged: null }
+  } catch (error) {
+    // git() runs with LC_ALL=C, so this is Git's English message ("The branch" before 2.43, "the branch" since).
+    if (!(error instanceof GitError) || !/is not fully merged/i.test(error.stderr)) throw error
+    const tip = (await git(repo, ['rev-parse', '--short', branch.hash])).trim()
+    return { unmerged: { tip, into: branch.upstream && !branch.gone ? branch.upstream : 'HEAD' } }
+  }
 }
 
 // Deletes the remote branch the picker showed, on the one remote whose fetch mapping names it. The lease is the exact
@@ -436,34 +461,49 @@ export async function readStashes(repo: string): Promise<Stash[]> {
   })
 }
 
+// Linked worktrees share one stash list, so every stash write waits for the others in the repository: a check of
+// stash@{n} and the pop or drop it guards then see the same list.
+const stashWrites = new Map<string, Promise<unknown>>()
+// Merges, rebases, resets and commits can save an autostash (merge.autoStash, rebase.autoStash, MERGE_AUTOSTASH) there too.
+const stashWrite = (repo: string, args: string[], options?: GitOptions) => inCommonDirQueue(stashWrites, repo, () => git(repo, args, options))
+
 export async function stashPush(repo: string, message: string, includeUntracked: boolean): Promise<void> {
   const args = ['stash', 'push', '-m', message]
   if (includeUntracked) args.push('--include-untracked')
-  await git(repo, args)
+  await stashWrite(repo, args)
 }
 
 const STASH_ACTIONS = ['pop', 'apply', 'drop'] as const
 
 // `hash` is the stash History listed. stash@{n} names shift when another stash is added or removed, so with a hash the
-// preview and the apply use that commit itself. Only Apply takes one: Git drops a stash by name alone, so a pop or drop
-// could remove another stash that took the name meanwhile.
+// preview and the apply use that commit itself. Git pops and drops a stash only by name, so those check again, right before
+// acting, that the name still lists that commit.
 export async function stashAction(repo: string, action: 'pop' | 'apply' | 'drop', ref: string, hash?: string): Promise<void> {
   assertMode('stash action', action, STASH_ACTIONS)
   if (typeof ref !== 'string' || !/^stash@\{\d+\}$/.test(ref)) throw new Error(`Invalid stash: ${String(ref)}`)
-  if (hash !== undefined) {
-    if (action !== 'apply') throw new Error('Only Apply takes a stash by its commit.')
-    assertHash(hash)
-    const now = (await git(repo, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`]).catch(() => '')).trim()
-    if (now !== hash) throw new Error(`${ref} changed since History listed it. Refresh and try again.`)
-  }
-  const target = hash ?? ref
-  if (action !== 'drop') {
-    // A stash applies its working tree and its index against its base. Git checks its untracked part itself.
-    const merged = [await previewMerge(repo, 'HEAD', target, `${target}^1`), await previewMerge(repo, 'HEAD', `${target}^2`, `${target}^1`)]
-    await assertNoUntrackedOverwrite(repo, [...await treePaths(repo, merged[0].tree), ...await treePaths(repo, merged[1].tree)],
-      [...merged[0].moved, ...merged[1].moved])
-  }
-  await git(repo, ['stash', action, target])
+  if (hash !== undefined) assertHash(hash)
+  await inCommonDirQueue(stashWrites, repo, async () => {
+    const assertListed = async () => {
+      if (hash === undefined) return
+      const now = (await git(repo, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`]).catch(() => '')).trim()
+      if (now !== hash) throw new Error(`${ref} changed since History listed it. Refresh and try again.`)
+    }
+    await assertListed()
+    const target = hash ?? ref
+    if (action !== 'drop') {
+      // A stash applies its working tree and its index against its base. Git checks its untracked part itself.
+      const merged = [await previewMerge(repo, 'HEAD', target, `${target}^1`), await previewMerge(repo, 'HEAD', `${target}^2`, `${target}^1`)]
+      await assertNoUntrackedOverwrite(repo, [...await treePaths(repo, merged[0].tree), ...await treePaths(repo, merged[1].tree)],
+        [...merged[0].moved, ...merged[1].moved])
+    }
+    if (action === 'apply') {
+      await git(repo, ['stash', 'apply', target])
+      return
+    }
+    // shortcut: a Git process outside BetterGit can still change the stash list between this check and the pop or drop; the Stash dialog acts by name with no check.
+    await assertListed()
+    await git(repo, ['stash', action, ref])
+  })
 }
 
 export type FetchMode = 'fetch' | 'tags' | 'prune'
@@ -484,14 +524,18 @@ const FETCH_ARGS: Record<FetchMode, string[]> = {
 // Linked worktrees share one set of remote refs, and the repo lock is per worktree. Two fetches into the same refs fail on
 // each other's ref locks ("cannot lock ref"), so each fetch waits for the one before it in that repository.
 const fetches = new Map<string, Promise<unknown>>()
-async function fetchSerially(repo: string, args: string[], options?: GitOptions): Promise<void> {
-  const refs = canonicalRepoPath((await git(repo, ['rev-parse', '--path-format=absolute', '--git-common-dir'])).trim())
-  const run = (fetches.get(refs) ?? Promise.resolve()).catch(() => undefined).then(() => fetchWithRetries(repo, args, options))
-  fetches.set(refs, run)
+const fetchSerially = (repo: string, args: string[], options?: GitOptions) => inCommonDirQueue(fetches, repo, () => fetchWithRetries(repo, args, options))
+
+// Runs `work` after the queue's earlier work in the same repository, shared by all its linked worktrees. Callers already
+// hold their worktree's lock and never take another while queued, so the two cannot deadlock.
+async function inCommonDirQueue<T>(queue: Map<string, Promise<unknown>>, repo: string, work: () => Promise<T>): Promise<T> {
+  const refs = canonicalRepoPath((await git(repo, ['rev-parse', '--path-format=absolute', '--git-common-dir'])).replace(/\n+$/, ''))
+  const run = (queue.get(refs) ?? Promise.resolve()).catch(() => undefined).then(work)
+  queue.set(refs, run)
   try {
-    await run
+    return await run
   } finally {
-    if (fetches.get(refs) === run) fetches.delete(refs)
+    if (queue.get(refs) === run) queue.delete(refs)
   }
 }
 
@@ -661,14 +705,14 @@ export async function pull(repo: string, mode: PullMode = 'merge'): Promise<void
   const forkPoint = mode.startsWith('rebase') ? (await git(repo, ['merge-base', '--fork-point', tracking, 'HEAD']).catch(() => '')).trim() : ''
   // With no arguments, fetch reads the branch's remote and marks its merge branch in FETCH_HEAD, as git pull does.
   await fetchSerially(repo, ['fetch'], { interactive: false })
-  await integrateFetched(repo, mode, forkPoint)
+  await inCommonDirQueue(stashWrites, repo, () => integrateFetched(repo, mode, forkPoint))
 }
 
 export async function pullFrom(repo: string, remote: string, branch: string): Promise<void> {
   await assertRemote(repo, remote)
   await assertBranchName(repo, branch)
   await fetchSerially(repo, ['fetch', remote, branch], { interactive: false })
-  await integrateFetched(repo, 'merge', '')
+  await inCommonDirQueue(stashWrites, repo, () => integrateFetched(repo, 'merge', ''))
 }
 
 // Merges or rebases the one commit the last fetch marked for merging, by hash, after checking what that commit writes.
@@ -806,7 +850,7 @@ export async function restoreBackup(repo: string, ref: string): Promise<void> {
   const hash = (await git(repo, ['rev-parse', ref])).trim()
   // --keep refuses to overwrite local changes, so an undo never discards work. It would still replace ignored files.
   await assertNoUntrackedOverwrite(repo, await treePaths(repo, hash))
-  await git(repo, ['reset', '--keep', hash])
+  await stashWrite(repo, ['reset', '--keep', hash])
 }
 
 // Returns the backup ref so the user can undo. Uncommitted edits are not backed up.
@@ -816,7 +860,7 @@ export async function resetToUpstream(repo: string): Promise<string> {
   // Tracked edits are what the reset discards. Untracked and ignored files are not, though reset --hard replaces them.
   await assertNoUntrackedOverwrite(repo, await treePaths(repo, upstream))
   const backup = await createBackupRef(repo, 'reset')
-  await git(repo, ['reset', '--hard', upstream])
+  await stashWrite(repo, ['reset', '--hard', upstream])
   return backup
 }
 
@@ -851,7 +895,7 @@ export async function mergeBranch(repo: string, selection: BranchSelection): Pro
   const source = `${branch.remote ? 'remote-tracking ' : ''}branch '${branch.name}' of .`
   const message = (await git(repo, ['fmt-merge-msg'], { input: `${branch.hash}\t\t${source}\n` })).trim()
   const backup = await createBackupRef(repo, 'merge')
-  await git(repo, ['merge', '--no-overwrite-ignore', '--no-edit', '-m', message, branch.hash])
+  await stashWrite(repo, ['merge', '--no-overwrite-ignore', '--no-edit', '-m', message, branch.hash])
   return backup
 }
 
@@ -924,7 +968,7 @@ export async function abortOperation(repo: string, requested: unknown): Promise<
   const start = operation === 'rebase' ? await saved('rebase-merge/orig-head') || await saved('rebase-apply/orig-head')
     : operation === 'merge' ? 'HEAD' : await saved('sequencer/head') || 'HEAD'
   await assertNoUntrackedOverwrite(repo, await treePaths(repo, await resolveCommit(repo, start)))
-  await git(repo, [operation, '--abort'])
+  await stashWrite(repo, [operation, '--abort'])
 }
 
 // Todo commands that replay a commit's change, and those that write no files.

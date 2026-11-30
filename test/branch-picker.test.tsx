@@ -19,6 +19,15 @@ const branches: Branch[] = [
   ...['origin', 'upstream'].map((remote) => ({ name: `${remote}/Topic/Long-Name`, fullRef: `refs/remotes/${remote}/Topic/Long-Name`, hash, upstream: null, upstreamRef: null, current: false, remote: true, ahead: 0, behind: 0, gone: false })),
 ]
 
+// The shared delete flow both menus import, compiled with the same faked confirm, prefs and bridge as its importer.
+async function deleteBranchModule(imports: Record<string, unknown>, api: Record<string, unknown>) {
+  const compiled = await Bun.build({ entrypoints: [new URL('../src/renderer/src/delete-branch.ts', import.meta.url).pathname], format: 'cjs', target: 'node', external: ['*'] })
+  expect(compiled.success).toBe(true)
+  const module = { exports: {} as any }
+  runInNewContext(await compiled.outputs[0].text(), { module, exports: module.exports, require: (id: string) => imports[id] ?? {}, window: { bettergit: api }, Error, Promise })
+  return module.exports
+}
+
 // Same in-memory compilation technique as repo-lock.test.ts. No Electron window, browser or disk build output.
 async function harness(api: Record<string, unknown> = {}, headHash: string | null = hash, list: Branch[] = branches) {
   const compiled = await Bun.build({ entrypoints: [new URL('../src/renderer/src/BranchPicker.tsx', import.meta.url).pathname], format: 'cjs', target: 'node', external: ['*'] })
@@ -49,6 +58,7 @@ async function harness(api: Record<string, unknown> = {}, headHash: string | nul
     './prefs': { useHiddenBranches: () => hidden, hiddenBranches: () => hidden, setHiddenBranches: (_repo: string, refs: string[]) => { hidden = refs } },
     './repo-busy': { ...busy, useRepoBusy: () => busy.busyKey('/picker-test') },
   }
+  imports['./delete-branch'] = await deleteBranchModule(imports, api)
   runInNewContext(await compiled.outputs[0].text(), {
     Error, module, exports: module.exports, require: (id: string) => imports[id] ?? {},
     window: { bettergit: api },
@@ -271,7 +281,7 @@ test('the branch menu never checks out on open, gives remote rows no push-only a
   const calls: unknown[][] = []
   const other: Branch = { ...branches[0], name: 'other', fullRef: 'refs/heads/other', current: false, upstream: null, upstreamRef: null }
   const h = await harness({ switchBranch: async (...args: unknown[]) => { calls.push(['switch', ...args]) },
-    deleteBranch: async (...args: unknown[]) => { calls.push(['delete', ...args]) },
+    deleteBranch: async (...args: unknown[]) => { calls.push(['delete', ...args]); return { unmerged: null } },
     tags: async () => [], stashes: async () => [], worktrees: async () => [] }, hash, [...branches, other])
   const open = (branch: Branch) => { h.find((p) => typeof p.onMenu === 'function').onMenu(branch, { x: 1, y: 2 }); h.render() }
   const menu = () => h.find((p) => Array.isArray(p.items) && p.at)
@@ -312,6 +322,7 @@ async function commitMenu(api: Record<string, unknown>, confirm: (message: strin
     './prefs': { hiddenBranches: () => [], setHiddenBranches() {} },
     './repo-busy': busy,
   }
+  imports['./delete-branch'] = await deleteBranchModule(imports, api)
   runInNewContext(await compiled.outputs[0].text(), {
     module, exports: module.exports, require: (id: string) => imports[id] ?? {}, window: { bettergit: api }, Error, Promise,
   })
@@ -325,6 +336,8 @@ test('the commit menu offers each ref at the commit its own actions, and a stopp
     remotes: async () => [{ name: 'origin', url: '' }],
     switchBranch: async (...args: unknown[]) => { calls.push(['switch', ...args]) },
     deleteRemoteBranch: async (...args: unknown[]) => { calls.push(['delete-remote', ...args]) },
+    // Git's safe delete refuses an unmerged branch; only the forced call deletes it.
+    deleteBranch: async (...args: unknown[]) => { calls.push(['delete', ...args]); return { unmerged: args[2] ? null : { tip: 'abc1234', into: 'origin/dev' } } },
     mergeBranch: async (...args: unknown[]) => { calls.push(['merge', ...args]); throw new Error('CONFLICT (content): Merge conflict in a.ts') },
   }
   const commitItems = await commitMenu(api, (message) => { confirms.push(message); return true })
@@ -354,10 +367,38 @@ test('the commit menu offers each ref at the commit its own actions, and a stopp
   expect(confirms.at(-1)).toContain('Local branches, including any that track it, are kept.')
   expect(calls.at(-1)).toEqual(['delete-remote', '/menu-test', { fullRef: 'refs/remotes/origin/feat/HCP-405-base', hash }])
 
+  // An unmerged branch gets the safe delete first, then a second confirmation naming its tip, then the forced delete.
+  const asked = confirms.length
+  pick('Delete dev'); await flush()
+  expect(calls.slice(-2)).toEqual([['delete', '/menu-test', { fullRef: 'refs/heads/dev', hash }], ['delete', '/menu-test', { fullRef: 'refs/heads/dev', hash }, true]])
+  expect(confirms.slice(asked)).toHaveLength(2)
+  expect(confirms.at(-1)).toContain('dev has commits not merged into origin/dev')
+  expect(confirms.at(-1)).toContain('abc1234')
+
   // A merge that stops on a conflict fails, yet the status is read again so the Continue and Abort bar shows.
   const before = changed
   pick('Merge origin/feat/HCP-405-base into task/HCP-407…'); await flush()
   expect(calls.at(-1)).toEqual(['merge', '/menu-test', { fullRef: 'refs/remotes/origin/feat/HCP-405-base', hash }])
   expect(errors).toEqual(['CONFLICT (content): Merge conflict in a.ts'])
   expect(changed).toBe(before + 1)
+})
+
+test('History drops a stash only after a confirmation, by the stash commit it listed', async () => {
+  const calls: unknown[][] = []
+  let answer = false
+  const confirms: string[] = []
+  const commitItems = await commitMenu({ stashAction: async (...args: unknown[]) => { calls.push(args) } }, (message) => { confirms.push(message); return answer })
+  const commit = { hash, subject: 'On main: s', parents: [], refs: [], stash: 'stash@{1}' } as any
+  const items = commitItems({
+    repo: '/menu-test', commit, message: 'On main: s', head: hash, branch: 'main', upstream: null, webBase: null, refs: null,
+    onOpenChanges() {}, onCompare() {}, onError: (failure) => { throw failure },
+  }, { setPrompt() {}, setNotice() {}, pending: null })
+  const drop = items.find((item) => item.key === 'drop')!
+  expect(drop).toMatchObject({ label: 'Drop Stash…', danger: true, group: 'stash' })
+  drop.onClick(); await flush()
+  expect(calls).toEqual([])
+  answer = true
+  drop.onClick(); await flush()
+  expect(confirms.at(-1)).toContain('Drop stash@{1} "On main: s"?')
+  expect(calls).toEqual([['/menu-test', 'drop', 'stash@{1}', hash]])
 })

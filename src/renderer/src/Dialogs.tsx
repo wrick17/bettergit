@@ -604,18 +604,14 @@ export function SettingsDialog({ config, onUpdate, onClose }: {
           <section className="settings-section">
             <h4>Background fetch</h4>
             <div className="settings-group">
-              <div className="setting">
-                <label>
-                  <input type="checkbox" checked={settings.backgroundFetch} onChange={(event) => set({ backgroundFetch: event.target.checked })} />
-                  <span>
-                    Fetch while I am at the computer
-                    <small>Fetches every repository. Never pulls or pushes.</small>
-                  </span>
-                </label>
-              </div>
-              <Row label="Interval" htmlFor="fetch-interval">
-                <select id="fetch-interval" value={settings.fetchIntervalMinutes} disabled={!settings.backgroundFetch} onChange={(event) => set({ fetchIntervalMinutes: Number(event.target.value) })}>
-                  {[5, 10, 15, 30, 60].map((minutes) => <option key={minutes} value={minutes}>Every {minutes} minutes</option>)}
+              <Row label="Fetch" htmlFor="fetch-interval" help="Fetches every repository while you are at the computer. Never pulls or pushes.">
+                <select
+                  id="fetch-interval"
+                  value={settings.backgroundFetch ? settings.fetchIntervalMinutes : 'never'}
+                  onChange={(event) => set(event.target.value === 'never' ? { backgroundFetch: false } : { backgroundFetch: true, fetchIntervalMinutes: Number(event.target.value) })}
+                >
+                  <option value="never">Never</option>
+                  {[...new Set([5, 10, 15, 30, 60, settings.fetchIntervalMinutes])].sort((a, b) => a - b).map((minutes) => <option key={minutes} value={minutes}>Every {minutes} minutes</option>)}
                 </select>
               </Row>
             </div>

@@ -330,7 +330,7 @@ function registerIpc() {
   handleWrite('repo:create-branch', (_event, repoPath: string, name: string, base: ops.BranchSelection) =>
     ops.createBranch(repoPath, name, base))
   // The branch menu. Each names its branch by the exact ref and commit the picker showed; main refuses stale ones.
-  handleWrite('repo:delete-branch', (_event, repoPath: string, selection: ops.BranchSelection) => ops.deleteBranch(repoPath, selection))
+  handleWrite('repo:delete-branch', (_event, repoPath: string, selection: ops.BranchSelection, force?: unknown) => ops.deleteBranch(repoPath, selection, force))
   handleWrite('repo:delete-remote-branch', (_event, repoPath: string, selection: ops.BranchSelection) => ops.deleteRemoteBranch(repoPath, selection))
   handleWrite('repo:rename-branch', (_event, repoPath: string, selection: ops.BranchSelection, name: string) =>
     ops.renameBranch(repoPath, selection, name))

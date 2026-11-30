@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import type { Commit } from '../../main/git/history'
 import { confirmOverBlur } from './confirm'
 import type { BarItem } from './OverflowBar'
-import { hiddenBranches, setHiddenBranches } from './prefs'
+import { deleteLocalBranch } from './delete-branch'
 import { PromptDialog } from './PromptDialog'
 import { ActionError, blockedReason, busyKey, runRepoWrite, workingLabel } from './repo-busy'
 
@@ -66,12 +66,20 @@ export function commitItems(input: CommitInput, ui: CommitUi): BarItem[] {
   const showDiff: BarItem = { key: 'changes', icon: 'diff', label: 'Show diff', group: 'open', onClick: onOpenChanges }
   const copyHash: BarItem = { key: 'hash', icon: 'hash', label: 'Copy Commit Hash', group: 'copy', onClick: () => copy('commit hash', hash) }
   const copyMessage: BarItem = { key: 'message', icon: 'copy', label: 'Copy Commit Message', group: 'copy', onClick: () => copy('commit message', message) }
-  // A stash is no branch commit: it offers Apply, by the stash commit History listed. Pop and Drop stay in the Stash dialog,
-  // out of the app on purpose.
+  // A stash is no branch commit: it offers Apply, Pop and Drop, each checked against the stash commit History listed.
+  // Pop asks nothing, as in the Stash dialog; Drop deletes the stash, so it asks first.
   const ref = commit.stash
   if (ref) {
-    const apply: BarItem = { key: 'apply', icon: 'applyStash', ...state(`apply:${ref}`, 'Apply Stash'), group: 'stash', onClick: () => void run(`apply:${ref}`, () => api.stashAction(repo, 'apply', ref, hash)) }
-    return [apply, showDiff, copyHash, copyMessage]
+    const stash = (action: 'apply' | 'pop' | 'drop') => run(`${action}:${ref}`, () => api.stashAction(repo, action, ref, hash))
+    const drop = async () => {
+      if (await confirmOverBlur(`Drop ${ref} "${subject}"?\n\nIts changes are deleted. To get them back, apply its commit ${hash.slice(0, 7)} before Git cleans it up.`)) void stash('drop')
+    }
+    return [
+      { key: 'apply', icon: 'applyStash', ...state(`apply:${ref}`, 'Apply Stash'), group: 'stash', onClick: () => void stash('apply') },
+      { key: 'pop', icon: 'popStash', ...state(`pop:${ref}`, 'Pop Stash'), group: 'stash', onClick: () => void stash('pop') },
+      { key: 'drop', icon: 'trash', ...state(`drop:${ref}`, 'Drop Stash…'), danger: true, group: 'stash', onClick: () => void drop() },
+      showDiff, copyHash, copyMessage,
+    ]
   }
   const openRemote = () => api.openExternal(`${webBase}/commit/${hash}`).catch((failure: unknown) => onError(new ActionError('Opening the commit on the remote', failure)))
   const compareRemote = () => { if (upstream) onCompare(upstream, upstream) }
@@ -84,11 +92,7 @@ export function commitItems(input: CommitInput, ui: CommitUi): BarItem[] {
   const cherryPick = () => run('cherry', () => api.cherryPick(repo, hash).then((backup: string) => ui.setNotice(`Cherry-picked. Backup saved as ${backup}.`)))
 
   // Each branch at this commit, by exact ref at this commit, so main refuses one that moved or was replaced since.
-  const deleteLocal = async (name: string) => {
-    const fullRef = `refs/heads/${name}`
-    if (!(await confirmOverBlur(`Delete the local branch ${name}?\n\nGit refuses if it has commits not merged into its upstream, or into HEAD when it has none. No remote branch is deleted.`))) return
-    if (await run('delete-branch', () => api.deleteBranch(repo, { fullRef, hash }))) setHiddenBranches(repo, hiddenBranches(repo).filter((ref) => ref !== fullRef))
-  }
+  const deleteLocal = (name: string) => deleteLocalBranch(repo, name, { fullRef: `refs/heads/${name}`, hash }, run)
   // The remote is named from the configured remotes, longest match first, since a remote's name may hold a slash.
   const deleteRemote = async (name: string) => {
     let remote = name.slice(0, name.indexOf('/'))
