@@ -102,8 +102,8 @@ export async function readHistory(repo: string, skip: number, limit: number, aut
     git(repo, ['log', ...tips.args, '--date-order', ...authorArgs(authors), `--skip=${skip}`, `-n`, String(limit), `--format=${LOG_FORMAT}`], {
       optionalLocks: true, input: tips.input,
     }),
-    // A stash that cannot be read must not hide the history around it.
-    readStashCommits(repo).catch(() => []),
+    // A stash that cannot be read must not hide the history around it. Against a base, only the branch's own commits show.
+    base ? [] : readStashCommits(repo).catch(() => []),
   ])
   const shown = authors.length ? stashes.filter((stash) => authors.includes(stash.author)) : stashes
   // A stash row's only parent is the commit it was made on.

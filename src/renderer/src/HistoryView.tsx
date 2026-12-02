@@ -101,6 +101,8 @@ export function HistoryView({ repo, head, branch, revision, refreshes, listOpen,
   // the focus it was picked for, so focusing another branch starts without one.
   const [notOn, setNotOn] = useState<{ focus: string; ref: string; name: string } | null>(null)
   const base = notOn && notOn.focus === focus ? notOn : null
+  // Leaving focus, by hand or because a branch is gone, drops the base, so focusing that branch again shows it whole.
+  useEffect(() => { if (!focus) setNotOn(null) }, [focus])
   // Why Show current branch could not show HEAD.
   const [jump, setJump] = useState<string | null>(null)
   const [selected, setSelected] = useState<string | null>(() => loadSession().places[repo]?.commit ?? null)
@@ -446,6 +448,8 @@ export function HistoryView({ repo, head, branch, revision, refreshes, listOpen,
     const wanted = { ref: show.ref, name: show.name }
     setSpotlight(wanted)
     if (focus && focus !== show.ref) setFocus(null)
+    // A base can leave out the tip asked for, so the branch is shown whole again.
+    setNotOn(null)
     if (hidden.includes(show.ref)) setFocus(show.ref)
     if (query.trim()) setQuery('')
     headTarget.current = show.hash
@@ -462,6 +466,8 @@ export function HistoryView({ repo, head, branch, revision, refreshes, listOpen,
     if (query.trim() && !indexOf.has(head)) setQuery('')
     const own = branch ? `refs/heads/${branch}` : null
     if (own && hidden.includes(own)) setHiddenBranches(repo, hidden.filter((ref) => ref !== own))
+    // A base leaves HEAD out, so the focus goes back to listing it.
+    setNotOn(null)
     headTarget.current = head
     headAsked.current = true
     seekBranch.current = null
@@ -1202,7 +1208,7 @@ function NotOnPicker({ repo, focus, base, onPick, onError }: {
       </button>
       {base && (
         <button type="button" className="icon-button" aria-label={`Include commits on ${base.name} again`} title={`Include commits on ${base.name} again`}
-          onClick={() => onPick(null)}>
+          onClick={() => { onPick(null); trigger.current?.focus() }}>
           <Icon name="close" />
         </button>
       )}
