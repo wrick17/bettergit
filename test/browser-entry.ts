@@ -15,7 +15,7 @@ import { SettingsDialog } from '../src/renderer/src/Dialogs'
 import { applyAppearance } from '../src/renderer/src/appearance'
 import { DiffView, setDiffLayout } from '../src/renderer/src/DiffView'
 import { ChangesView } from '../src/renderer/src/ChangesView'
-import { setContextLines, setIgnoreWhitespace } from '../src/renderer/src/prefs'
+import { hiddenBranches, setContextLines, setHiddenBranches, setIgnoreWhitespace } from '../src/renderer/src/prefs'
 import { CommitStat, inListOrder, useFilesView } from '../src/renderer/src/CommitStat'
 import { useActiveFiles } from '../src/renderer/src/active-file'
 import type { DiffFile } from '../src/main/git/diff'
@@ -55,5 +55,5 @@ function Choices({ branches, query: initial }: { branches: Branch[]; query: stri
 }
 
 Object.assign(window, {
-  under: { IconButton, bufferedKey, lineColumnAt, setFindQuery, setFindScope, watchFind, typeKeys, setSyntaxThemes, EditorState, EditorSelection, createElement, flushSync, createRoot, EditableDiff, FindBar, FindDiff, revealMatch, clearHighlight, mountedEditors, SettingsDialog, applyAppearance, DiffView, ChangesView, setDiffLayout, setContextLines, setIgnoreWhitespace, ActiveDiff, StrictMode, App, markAllRead, notify, parseNotifications, UpdateStatus, NotificationHub, mountEditor, Choices, hasUnsavedStagedDrafts, ActionMenu, PullFromDialog },
+  under: { IconButton, bufferedKey, lineColumnAt, setFindQuery, setFindScope, watchFind, typeKeys, setSyntaxThemes, EditorState, EditorSelection, createElement, flushSync, createRoot, EditableDiff, FindBar, FindDiff, revealMatch, clearHighlight, mountedEditors, SettingsDialog, applyAppearance, DiffView, ChangesView, setDiffLayout, setContextLines, setIgnoreWhitespace, ActiveDiff, StrictMode, App, markAllRead, notify, parseNotifications, UpdateStatus, NotificationHub, mountEditor, Choices, hasUnsavedStagedDrafts, ActionMenu, PullFromDialog, hiddenBranches, setHiddenBranches },
 })

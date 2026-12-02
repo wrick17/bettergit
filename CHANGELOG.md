@@ -2,6 +2,19 @@
 
 Each release publishes its section below as the GitHub Release notes. Add the section before you push the `v<version>` tag.
 
+## [0.1.30] - 2026-12-02
+
+### New
+- Show in History, in a branch's right-click menu in the branch picker, selects that branch's tip commit in History without checking it out. This works for hidden branches and for tips further down the graph than History has loaded.
+- Focus, in the bar that Show in History adds above the commit list, lists only that branch and HEAD. The bar says when History is focused. Show all branches or its close button brings the full graph back. Focus never changes which branches you have hidden.
+
+### Changed
+- A failed action, such as a fetch, pull, delete or rebase, opens the notifications list on its own and shows what failed, instead of only adding to the bell's count. Focus stays where you are, and a failure inside a dialog waits until the dialog closes.
+- The toolbar no longer shows a Release pill. A development build shows a small Dev label in its place, and an installed release shows nothing.
+
+### Fixed
+- Deleting a branch asks once. A branch with unmerged commits gets a single confirmation that names its tip commit, instead of a general confirmation followed by a second one. (#86)
+
 ## [0.1.29] - 2026-11-30
 
 ### Improved

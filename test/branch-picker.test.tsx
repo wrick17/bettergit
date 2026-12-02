@@ -36,6 +36,7 @@ async function harness(api: Record<string, unknown> = {}, headHash: string | nul
   let cursor = 0, closed = 0, refreshed = 0, changed = 0, confirms = 0
   let discard = false
   let hidden: string[] = []
+  const shownInHistory: string[] = []
   const module = { exports: {} as any }
   const imports: Record<string, unknown> = {
     react: { ...React, useId: () => 'picker', useEffect() {}, useLayoutEffect() {}, useMemo: (make: () => unknown) => make(),
@@ -64,7 +65,8 @@ async function harness(api: Record<string, unknown> = {}, headHash: string | nul
     window: { bettergit: api },
     document: { getElementById: () => null },
   })
-  const props = { repo: '/picker-test', branches: list, headHash, onRefresh: async () => { refreshed++ }, onChanged: () => { changed++ }, onClose: () => { closed++ } }
+  const props = { repo: '/picker-test', branches: list, headHash, onRefresh: async () => { refreshed++ }, onChanged: () => { changed++ }, onClose: () => { closed++ },
+    onShowInHistory: (branch: Branch) => { shownInHistory.push(branch.fullRef) } }
   let tree: React.ReactNode
   const render = () => { cursor = 0; tree = module.exports.BranchPicker(props); return tree }
   const find = (match: (props: any) => boolean, node: React.ReactNode = tree): any => {
@@ -86,9 +88,10 @@ async function harness(api: Record<string, unknown> = {}, headHash: string | nul
     stats: () => ({ closed, refreshed, changed, confirms }),
     discard: () => { discard = true },
     hidden: () => hidden,
+    shownInHistory: () => shownInHistory,
   }
 }
-const flush = async () => { for (let i = 0; i < 16; i++) await Promise.resolve() }
+const flush = async () => { for (let i = 0; i < 64; i++) await Promise.resolve() }
 
 const tags = [{ name: 'v1.0.0', fullRef: 'refs/tags/v1.0.0', hash }, { name: 'release/2609', fullRef: 'refs/tags/release/2609', hash }]
 const stashes = [{ ref: 'stash@{0}', message: 'WIP on main: topic' }]
@@ -283,13 +286,14 @@ test('the branch menu never checks out on open, gives remote rows no push-only a
   const calls: unknown[][] = []
   const other: Branch = { ...branches[0], name: 'other', fullRef: 'refs/heads/other', current: false, upstream: null, upstreamRef: null }
   const h = await harness({ switchBranch: async (...args: unknown[]) => { calls.push(['switch', ...args]) },
+    branchUnmerged: async () => null,
     deleteBranch: async (...args: unknown[]) => { calls.push(['delete', ...args]); return { unmerged: null } },
     tags: async () => [], stashes: async () => [], worktrees: async () => [] }, hash, [...branches, other])
   const open = (branch: Branch) => { h.find((p) => typeof p.onMenu === 'function').onMenu(branch, { x: 1, y: 2 }); h.render() }
   const menu = () => h.find((p) => Array.isArray(p.items) && p.at)
   const item = (key: string) => menu().items.find((entry: { key: string }) => entry.key === key)
   open(branches[1])
-  expect(menu().items.map((entry: { key: string }) => entry.key)).toEqual(['checkout', 'create-from', 'hide', 'hide-others', 'copy', 'search'])
+  expect(menu().items.map((entry: { key: string }) => entry.key)).toEqual(['checkout', 'show-in-history', 'create-from', 'hide', 'hide-others', 'copy', 'search'])
   expect(calls).toEqual([])
   h.key('Escape')
   expect(menu()).toBeUndefined()
@@ -307,10 +311,15 @@ test('the branch menu never checks out on open, gives remote rows no push-only a
   expect(calls).toEqual([])
   h.discard()
   open(other); menu().onPick(item('delete')); await flush(); h.render()
-  expect(calls).toEqual([['delete', '/picker-test', { fullRef: 'refs/heads/other', hash }]])
+  expect(calls).toEqual([['delete', '/picker-test', { fullRef: 'refs/heads/other', hash }, false]])
   expect(h.stats()).toEqual({ closed: 0, refreshed: 1, changed: 1, confirms: 2 })
   h.key('Escape'); await flush()
   expect(h.stats().closed).toBe(1)
+  // Show in History hands the branch to History and closes the picker, and checks nothing out.
+  open(branches[1]); menu().onPick(item('show-in-history')); await flush()
+  expect(h.shownInHistory()).toEqual([branches[1].fullRef])
+  expect(h.stats().closed).toBe(2)
+  expect(calls).toEqual([['delete', '/picker-test', { fullRef: 'refs/heads/other', hash }, false]])
 })
 
 // The history commit menu's branch actions, compiled in memory as the picker harness is, with the bridge and confirm faked.
@@ -334,11 +343,13 @@ async function commitMenu(api: Record<string, unknown>, confirm: (message: strin
 test('the commit menu offers each ref at the commit its own actions, and a stopped merge still reloads', async () => {
   const calls: unknown[][] = []
   const confirms: string[] = []
+  let checkFails = false
   const api = {
     remotes: async () => [{ name: 'origin', url: '' }],
     switchBranch: async (...args: unknown[]) => { calls.push(['switch', ...args]) },
     deleteRemoteBranch: async (...args: unknown[]) => { calls.push(['delete-remote', ...args]) },
-    // Git's safe delete refuses an unmerged branch; only the forced call deletes it.
+    // The check finds the branch unmerged; when it fails, Git's safe delete refuses it and only the forced call deletes it.
+    branchUnmerged: async () => { if (checkFails) throw new Error('check failed'); return { tip: 'abc1234', into: 'origin/dev' } },
     deleteBranch: async (...args: unknown[]) => { calls.push(['delete', ...args]); return { unmerged: args[2] ? null : { tip: 'abc1234', into: 'origin/dev' } } },
     mergeBranch: async (...args: unknown[]) => { calls.push(['merge', ...args]); throw new Error('CONFLICT (content): Merge conflict in a.ts') },
   }
@@ -369,12 +380,22 @@ test('the commit menu offers each ref at the commit its own actions, and a stopp
   expect(confirms.at(-1)).toContain('Local branches, including any that track it, are kept.')
   expect(calls.at(-1)).toEqual(['delete-remote', '/menu-test', { fullRef: 'refs/remotes/origin/feat/HCP-405-base', hash }])
 
-  // An unmerged branch gets the safe delete first, then a second confirmation naming its tip, then the forced delete.
-  const asked = confirms.length
+  // An unmerged branch is confirmed once, naming its tip, then force deleted (#86).
+  let asked = confirms.length
+  let made = calls.length
   pick('Delete dev'); await flush()
-  expect(calls.slice(-2)).toEqual([['delete', '/menu-test', { fullRef: 'refs/heads/dev', hash }], ['delete', '/menu-test', { fullRef: 'refs/heads/dev', hash }, true]])
-  expect(confirms.slice(asked)).toHaveLength(2)
+  expect(calls.slice(made)).toEqual([['delete', '/menu-test', { fullRef: 'refs/heads/dev', hash }, true]])
+  expect(confirms.slice(asked)).toHaveLength(1)
   expect(confirms.at(-1)).toContain('dev has commits not merged into origin/dev')
+  expect(confirms.at(-1)).toContain('abc1234')
+  // When the check fails, the safe delete runs and its refusal asks again before the forced delete.
+  checkFails = true
+  asked = confirms.length
+  made = calls.length
+  pick('Delete dev'); await flush()
+  expect(calls.slice(made)).toEqual([['delete', '/menu-test', { fullRef: 'refs/heads/dev', hash }, false], ['delete', '/menu-test', { fullRef: 'refs/heads/dev', hash }, true]])
+  expect(confirms.slice(asked)).toHaveLength(2)
+  expect(confirms.at(-2)).toContain('Delete the local branch dev?')
   expect(confirms.at(-1)).toContain('abc1234')
 
   // A merge that stops on a conflict fails, yet the status is read again so the Continue and Abort bar shows.

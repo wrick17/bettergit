@@ -361,6 +361,20 @@ async function localBranch(repo: string, branches: Branch[], selection: BranchSe
   return branch
 }
 
+// Where git branch -d checks a branch is merged: its upstream, or HEAD when it has none or the upstream is gone.
+function mergeTarget(branch: Branch): { ref: string; name: string } {
+  return branch.upstream && branch.upstreamRef && !branch.gone ? { ref: branch.upstreamRef, name: branch.upstream } : { ref: 'HEAD', name: 'HEAD' }
+}
+
+// Read only: whether git branch -d would refuse this branch, so the one confirmation can say so before anything is deleted.
+// As with -d, a target Git cannot resolve (an unborn HEAD) counts as unmerged.
+export async function branchUnmerged(repo: string, selection: BranchSelection): Promise<{ tip: string; into: string } | null> {
+  const branch = await localBranch(repo, await readBranches(repo), selection)
+  const target = mergeTarget(branch)
+  if ((await gitRaw(repo, ['merge-base', '--is-ancestor', branch.hash, target.ref])).code === 0) return null
+  return { tip: (await git(repo, ['rev-parse', '--short', branch.hash])).trim(), into: target.name }
+}
+
 // Never pushed. Without `force`, Git's -d refuses a branch with commits not merged into its upstream, or into HEAD when it
 // has none. That refusal returns `unmerged`, with the tip's short hash, so the user can confirm a forced delete (-D).
 export async function deleteBranch(repo: string, selection: BranchSelection, force: unknown = false): Promise<{ unmerged: { tip: string; into: string } | null }> {
@@ -392,7 +406,7 @@ export async function deleteBranch(repo: string, selection: BranchSelection, for
     // git() runs with LC_ALL=C, so this is Git's English message ("The branch" before 2.43, "the branch" since).
     if (!(error instanceof GitError) || !/is not fully merged/i.test(error.stderr)) throw error
     const tip = (await git(repo, ['rev-parse', '--short', branch.hash])).trim()
-    return { unmerged: { tip, into: branch.upstream && !branch.gone ? branch.upstream : 'HEAD' } }
+    return { unmerged: { tip, into: mergeTarget(branch).name } }
   }
 }
 

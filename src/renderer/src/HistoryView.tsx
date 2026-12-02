@@ -75,15 +75,25 @@ interface Props {
   onShowDiff: () => void
   onError: (error: unknown) => void
   onChanged?: () => void
+  // A branch the picker's Show in History asked for: its tip is selected and revealed, and it can be focused. Nothing is
+  // checked out. onShown takes the request back once it is taken, so it is not taken again when History mounts again.
+  show?: ShowInHistory | null
+  onShown?: () => void
 }
 
-export function HistoryView({ repo, head, branch, revision, refreshes, listOpen, detailOpen, diffOpen, onShowDiff, onError, onChanged }: Props) {
+export interface ShowInHistory { ref: string; name: string; hash: string }
+
+export function HistoryView({ repo, head, branch, revision, refreshes, listOpen, detailOpen, diffOpen, onShowDiff, onError, onChanged, show, onShown }: Props) {
   const [commits, setCommits] = useState<Commit[]>([])
   const [query, setQuery] = useState(() => loadSession().places[repo]?.query ?? '')
   // Author names the list is limited to. Empty shows every author.
   const [authors, setAuthors] = useState<string[]>([])
   // Branches hidden in this repo, shared with the branch picker. History walks from every other branch.
   const hidden = useHiddenBranches(repo)
+  // The branch Show in History last showed, which offers the focus toggle, and the branch History is focused on. Focus lists
+  // only that branch and HEAD. Both are this view's own state: the saved hidden branches never change for them.
+  const [spotlight, setSpotlight] = useState<{ ref: string; name: string } | null>(null)
+  const [focus, setFocus] = useState<string | null>(null)
   // Why Show current branch could not show HEAD.
   const [jump, setJump] = useState<string | null>(null)
   const [selected, setSelected] = useState<string | null>(() => loadSession().places[repo]?.commit ?? null)
@@ -178,6 +188,8 @@ export function HistoryView({ repo, head, branch, revision, refreshes, listOpen,
   const headTarget = useRef<string | null>(null)
   // Whether that search came from Show current branch rather than from HEAD moving.
   const headAsked = useRef(false)
+  // The branch whose tip that search is for, when Show in History asked. It may turn focus on to reach the tip.
+  const seekBranch = useRef<{ ref: string; name: string } | null>(null)
   const [listReplies, setListReplies] = useState(0)
   // Bumped to scroll the selected row into view again, as when HEAD is focused while already selected.
   const [reveal, setReveal] = useState(0)
@@ -185,14 +197,14 @@ export function HistoryView({ repo, head, branch, revision, refreshes, listOpen,
   useEffect(() => {
     const gen = ++generation.current
     pageBusy.current = true
-    const key = JSON.stringify([repo, query, authors, hidden])
+    const key = JSON.stringify([repo, query, authors, hidden, focus])
     const limit = key === listKey.current ? Math.max(PAGE, shownCount.current) : PAGE
     if (key !== listKey.current || refreshes !== refreshed.current) freshPending.current = true
     listKey.current = key
     refreshed.current = refreshes
     const load = query.trim()
-      ? api.searchHistory(repo, query.trim(), authors, hidden)
-      : api.history(repo, 0, limit, authors, hidden)
+      ? api.searchHistory(repo, query.trim(), authors, hidden, focus ?? undefined)
+      : api.history(repo, 0, limit, authors, hidden, focus ?? undefined)
     load.then((rows: Commit[]) => {
       // A reply for an older query, repo, or refresh must not overwrite the current list.
       if (gen !== generation.current) return
@@ -208,13 +220,15 @@ export function HistoryView({ repo, head, branch, revision, refreshes, listOpen,
       // A failed read ends a HEAD search, so it reports once instead of retrying on its own. A new HEAD, or the user, starts another.
       headTarget.current = null
       errorRef.current(failure)
+      // A focused branch that is gone falls back to the full graph rather than leaving History empty.
+      if (focus) setFocus(null)
     }).finally(() => {
       if (gen !== generation.current) return
       pageBusy.current = false
       // A HEAD search waiting on this reply looks again, even when the list came back unchanged.
       if (headTarget.current) setListReplies((count) => count + 1)
     })
-  }, [repo, query, authors, hidden, revision, refreshes])
+  }, [repo, query, authors, hidden, focus, revision, refreshes])
 
   // Errors go through the ref, so a parent render with a new callback starts no reload that could fail again.
   useEffect(() => {
@@ -342,7 +356,7 @@ export function HistoryView({ repo, head, branch, revision, refreshes, listOpen,
   const indexOf = useMemo(() => new Map(rows.map((row, index) => [row.commit.hash, index])), [rows])
   // A hidden branch also loses its label on commits a shown branch reaches. Git decorates a local branch by its name and a
   // remote one as remote/name.
-  const hiddenNames = useMemo(() => new Set(hidden.map((ref) => ref.replace(/^refs\/(heads|remotes)\//, ''))), [hidden])
+  const hiddenNames = useMemo(() => new Set(hidden.filter((ref) => ref !== focus).map((ref) => ref.replace(/^refs\/(heads|remotes)\//, ''))), [hidden, focus])
   // History opens on HEAD when nothing is selected, as the list's decorations mark it, or else on the newest commit. Only
   // once per open: a commit that fails to load is not picked again.
   const opened = useRef(false)
@@ -366,6 +380,7 @@ export function HistoryView({ repo, head, branch, revision, refreshes, listOpen,
     if (first && selectedRef.current) return
     headTarget.current = head
     headAsked.current = false
+    seekBranch.current = null
     setListReplies((count) => count + 1)
   }, [branch, head])
   // Selects the HEAD asked for once it is listed. A HEAD older than the loaded rows pages in, up to HEAD_REACH commits.
@@ -374,8 +389,10 @@ export function HistoryView({ repo, head, branch, revision, refreshes, listOpen,
     const target = headTarget.current
     if (!target) return
     const asked = headAsked.current
+    const wanted = seekBranch.current
     if (indexOf.has(target)) {
       headTarget.current = null
+      seekBranch.current = null
       setSelected(target)
       setReveal((count) => count + 1)
       if (asked) listRef.current?.focus({ preventScroll: true })
@@ -385,22 +402,49 @@ export function HistoryView({ repo, head, branch, revision, refreshes, listOpen,
       if (asked && exhausted && !query.trim()) {
         if (authors.length) return setAuthors([])
       }
+      // A Show in History tip no shown branch reaches, or one too far down, is looked for again with its branch focused.
+      if (wanted && focus !== wanted.ref && !query.trim()) return setFocus(wanted.ref)
       headTarget.current = null
+      seekBranch.current = null
       if (asked && !query.trim()) {
-        const what = `${branch ? `${branch} (${target.slice(0, 7)})` : `The checked-out commit ${target.slice(0, 7)}`}`
+        const what = wanted ? `${wanted.name} (${target.slice(0, 7)})`
+          : `${branch ? `${branch} (${target.slice(0, 7)})` : `The checked-out commit ${target.slice(0, 7)}`}`
+        if (wanted) return setJump(!exhausted ? `${what} is more than ${SEEK_REACH.toLocaleString()} commits down the graph.`
+          : `${what} is not in History. The branch may have moved: refresh and try again.`)
         setJump(!exhausted ? `${what} is more than ${SEEK_REACH.toLocaleString()} commits down the graph.`
           : hidden.length ? `${what} is not on any shown branch. Show the hidden branches to look for it there.`
           : `${what} is not on any branch, so History does not list it.`)
       }
     } else loadMore(asked ? SEEK_PAGE : PAGE)
-  }, [listReplies, indexOf, exhausted, query])
+  }, [listReplies, indexOf, exhausted, query, focus])
   // A commit the user picks replaces a HEAD still being looked for.
   const choose = useMemo(() => (hash: string) => {
     headTarget.current = null
+    seekBranch.current = null
     setJump(null)
     setSelected(hash)
   }, [])
-  useEffect(() => setJump(null), [repo])
+  useEffect(() => {
+    setJump(null)
+    setSpotlight(null)
+    setFocus(null)
+  }, [repo])
+  // Show in History: the tip is looked for as Show current branch looks for HEAD. A hidden branch is focused at once, since
+  // no other branch lists its own commits; another is paged for first and focused only if paging cannot reach it.
+  useEffect(() => {
+    if (!show) return
+    onShown?.()
+    setJump(null)
+    const wanted = { ref: show.ref, name: show.name }
+    setSpotlight(wanted)
+    if (focus && focus !== show.ref) setFocus(null)
+    if (hidden.includes(show.ref)) setFocus(show.ref)
+    if (query.trim()) setQuery('')
+    headTarget.current = show.hash
+    headAsked.current = true
+    seekBranch.current = wanted
+    setListReplies((count) => count + 1)
+  }, [show])
   // Show current branch: selects and reveals HEAD's commit, the branch's own commit and not its upstream's. A search that
   // left HEAD out is cleared and the current branch is shown before paging. Other filters are lifted only when paging
   // shows HEAD is not under them. Nothing in Git changes, so it runs while a write does too.
@@ -412,6 +456,7 @@ export function HistoryView({ repo, head, branch, revision, refreshes, listOpen,
     if (own && hidden.includes(own)) setHiddenBranches(repo, hidden.filter((ref) => ref !== own))
     headTarget.current = head
     headAsked.current = true
+    seekBranch.current = null
     setListReplies((count) => count + 1)
   }
   const picked = commits.find((commit) => commit.hash === selected) ?? null
@@ -594,7 +639,7 @@ export function HistoryView({ repo, head, branch, revision, refreshes, listOpen,
     if (pageBusy.current) return
     const gen = generation.current
     pageBusy.current = true
-    api.history(repo, gitCount(commits), size, authors, hidden).then((more: Commit[]) => {
+    api.history(repo, gitCount(commits), size, authors, hidden, focus ?? undefined).then((more: Commit[]) => {
       if (gen !== generation.current) return
       setCommits((shown) => {
         const seen = new Set(shown.map((commit) => commit.hash))
@@ -681,6 +726,22 @@ export function HistoryView({ repo, head, branch, revision, refreshes, listOpen,
             </button>
             <AuthorFilter repo={repo} authors={authors} onChange={setAuthors} onError={onError} />
           </div>
+          {spotlight && (
+            <div className={`history-focus${focus === spotlight.ref ? ' on' : ''}`} role="group" aria-label={`${spotlight.name} in History`}>
+              <Icon name="branch" />
+              <span>{focus === spotlight.ref
+                ? <>Only <strong>{spotlight.name}</strong> and HEAD are shown.</>
+                : <>Showing <strong>{spotlight.name}</strong> in the full graph.</>}</span>
+              <button type="button" onClick={() => setFocus(focus === spotlight.ref ? null : spotlight.ref)}
+                title={focus === spotlight.ref ? 'Show every branch again' : `List only ${spotlight.name} and HEAD`}>
+                {focus === spotlight.ref ? 'Show all branches' : 'Focus'}
+              </button>
+              <button type="button" className="icon-button" aria-label={`Stop showing ${spotlight.name}`} title="Close and show every branch"
+                onClick={() => { setFocus(null); setSpotlight(null) }}>
+                <Icon name="close" />
+              </button>
+            </div>
+          )}
           {jump && (
             <p className="history-note" role="alert">
               {jump}

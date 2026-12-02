@@ -1578,7 +1578,8 @@ test.skipIf(!playwright)('folder batches show progress and a result, and failure
     ].join(' | ')))
   }
   const bell = async () => { await frames(); return page.evaluate(() => document.querySelector('.notify-trigger')?.getAttribute('aria-label') ?? null) }
-  const closeHub = async () => { if (await page.locator('.notify-panel').count()) await page.keyboard.press('Escape') }
+  // A failure opens the hub without taking focus, so it is closed with its own button.
+  const closeHub = async () => { if (await page.locator('.notify-panel').count()) await page.getByRole('button', { name: 'Close notifications' }).click() }
   const selected = () => page.evaluate(() => document.querySelector('[role="treeitem"][aria-selected="true"]')?.textContent ?? null)
   try {
     await page.waitForSelector('.tree-row.folder', { timeout: 3000 })
@@ -1596,10 +1597,13 @@ test.skipIf(!playwright)('folder batches show progress and a result, and failure
     await settle(1, 'scan failed')
     await shows('Refresh failed: scan failed')
     expect(await actions.getAttribute('aria-busy')).toBeNull()
-    // The failure is announced without taking focus, and waits in the hub.
-    await page.waitForFunction(() => document.querySelector('.notify-toast-region')?.textContent?.includes('Refresh failed scan failed'), undefined, { timeout: 2000 })
+    // The failure opens the hub on its own, showing what failed, and is announced without taking focus.
+    await page.waitForFunction(() => document.querySelector('.notify-panel li')?.textContent?.includes('Refresh failed'), undefined, { timeout: 2000 })
+    expect(await page.evaluate(() => document.querySelector('.notify-panel li p')?.textContent)).toBe('scan failed')
+    expect(await page.evaluate(() => document.querySelector('.notify-toast-region')?.textContent)).toBe('Refresh failed')
     expect(await page.evaluate(() => !!document.activeElement?.closest('.notify-layer'))).toBe(false)
     expect(await bell()).toBe('Notifications: 1 unread')
+    await closeHub()
     // The Repositories header's Refresh rescans every source with the same status, and spins while it runs.
     const refreshAll = page.getByRole('button', { name: /^Refresh(ing)? repositories/ })
     await refreshAll.click()
@@ -1882,22 +1886,18 @@ test.skipIf(!playwright)('repo rows fetch, pull and refresh their own repo, the 
     // In step with its upstream, the header shows no arrows. A count of commits to pull shows alone.
     await page.waitForFunction(() => document.querySelector('.branch-pill')?.textContent?.includes('main'), undefined, { timeout: 2000 })
     expect(await sync()).toEqual([])
-    // An unpackaged run says Dev in a pill matching the actions capsule, just left of it, inside the toolbar, with nothing cut off.
-    // The capsule's buttons take their size from overflow-bar.css, which the app loads with them. It applies only while measuring.
-    expect(await page.evaluate((overflowCss: string) => {
-      const sheet = document.head.appendChild(Object.assign(document.createElement('style'), { textContent: overflowCss }))
-      const pill = document.querySelector('.toolbar .build-pill') as HTMLElement
-      const capsule = pill.nextElementSibling as HTMLElement
-      const box = pill.getBoundingClientRect(), group = capsule.getBoundingClientRect(), bar = pill.closest('.toolbar')!.getBoundingClientRect()
+    // An unpackaged run shows a small Dev label just left of the actions capsule, inside the toolbar, with nothing cut off.
+    expect(await page.evaluate(() => {
+      const label = document.querySelector('.toolbar .build-label') as HTMLElement
+      const capsule = label.nextElementSibling as HTMLElement
+      const box = label.getBoundingClientRect(), group = capsule.getBoundingClientRect(), bar = label.closest('.toolbar')!.getBoundingClientRect()
       const gap = group.left - box.right
-      sheet.remove()
       return {
-        text: pill.textContent, outside: !capsule.contains(pill) && capsule.classList.contains('toolbar-actions'),
-        left: gap > 0 && gap <= 12, inside: box.left >= bar.left && group.right <= bar.right, whole: pill.scrollWidth <= pill.clientWidth,
-        // A matched pair: the same height, centred on the same line.
-        height: box.height === group.height, aligned: Math.abs((box.top + box.bottom) - (group.top + group.bottom)) <= 1,
+        text: label.textContent, beside: capsule.classList.contains('toolbar-actions') && gap > 0 && gap <= 12,
+        inside: box.left >= bar.left && group.right <= bar.right, whole: label.scrollWidth <= label.clientWidth,
+        small: box.height < group.height, aligned: Math.abs((box.top + box.bottom) - (group.top + group.bottom)) <= 1,
       }
-    }, readFileSync(`${root}/src/renderer/src/overflow-bar.css`, 'utf8'))).toEqual({ text: 'Dev', outside: true, left: true, inside: true, whole: true, height: true, aligned: true })
+    })).toEqual({ text: 'Dev', beside: true, inside: true, whole: true, small: true, aligned: true })
     await page.evaluate(() => { const w = window as any; w.rows.status.behind = 3; w.rows.listeners['repos:changed']({ repos: ['/p/b'], tree: false }) })
     await page.waitForFunction(() => document.querySelector('.toolbar .sync'), undefined, { timeout: 2000 })
     expect(await sync()).toEqual(['3 commits to pull from origin/main'])
@@ -1916,12 +1916,8 @@ test.skipIf(!playwright)('repo rows fetch, pull and refresh their own repo, the 
 
     // A raw Git failure is summarised with a next step; the raw text stays under Details.
     await settle(`Error invoking remote method 'repo:fetch': GitError: ${raw}`)
-    await page.waitForFunction(() => document.querySelector('.notify-toast'), undefined, { timeout: 2000 })
-    const toast = await page.evaluate(() => document.querySelector('.notify-toast')!.textContent)
-    expect(toast).toContain('Fetching in a failed')
-    expect(toast).toContain('The remote repository was not found, or this account cannot access it.')
-    expect(toast).not.toContain('ERROR')
-    await page.locator('.notify-trigger').click()
+    // It opens the hub on its own at the failure.
+    await page.waitForFunction(() => document.querySelector('.notify-panel li strong')?.textContent === 'Fetching in a failed', undefined, { timeout: 2000 })
     const entry = () => page.evaluate(() => {
       const li = document.querySelector('.notify-panel li')!
       return { summary: li.querySelector('p')!.textContent, hint: li.querySelector('.notify-hint')?.textContent ?? '', details: li.querySelector('details pre')?.textContent ?? '',
@@ -2088,7 +2084,7 @@ test.skipIf(!playwright)('an update downloads only on click, and the restart is 
     document.getElementById('update-host')?.remove()
   })
 
-  // In the notification corner, an update and a new failure share one live region and stack without overlapping.
+  // In the notification corner, an update toast and the list a new failure opens stack without overlapping.
   await page.evaluate(() => {
     const { createElement, flushSync, createRoot, NotificationHub, UpdateStatus, markAllRead } = (window as any).under
     const w = window as any
@@ -2100,17 +2096,18 @@ test.skipIf(!playwright)('an update downloads only on click, and the restart is 
   })
   await page.waitForSelector('.notify-toast-region .update-toast')
   await page.evaluate(() => (window as any).under.notify({ action: 'Fetching in a', reason: 'offline', repo: '/p/a' }))
-  await page.waitForSelector('.notify-toast-region .notify-toast:not(.update-toast)')
+  await page.waitForSelector('.notify-panel li')
   const corner = await page.evaluate(() => {
-    const boxes = [...document.querySelectorAll('.notify-toast')].map((toast) => toast.getBoundingClientRect())
+    const boxes = ['.update-toast', '.notify-panel'].map((selector) => document.querySelector(selector)!.getBoundingClientRect())
     return {
       regions: document.querySelectorAll('.notify-toast-region').length,
       toasts: [...document.querySelectorAll('.notify-toast-region > .notify-toast')].map((toast) => toast.textContent),
+      failure: document.querySelector('.notify-panel li strong')!.textContent,
       onScreen: boxes.every((box) => box.width > 0 && box.height > 0 && box.bottom <= innerHeight && box.right <= innerWidth),
-      apart: boxes.length === 2 && (boxes[0].bottom <= boxes[1].top || boxes[1].bottom <= boxes[0].top),
+      apart: boxes[0].bottom <= boxes[1].top || boxes[1].bottom <= boxes[0].top,
     }
   })
-  expect(corner).toEqual({ regions: 1, toasts: ['BetterGit 0.1.9 is available.Update', 'Fetching in a failed offlineView'], onScreen: true, apart: true })
+  expect(corner).toEqual({ regions: 1, toasts: ['BetterGit 0.1.9 is available.Update'], failure: 'Fetching in a failed', onScreen: true, apart: true })
   await page.evaluate(() => {
     const w = window as any
     w.under.markAllRead()
@@ -2640,5 +2637,98 @@ test.skipIf(!playwright)('file headers toggle on click but not from their contro
       w.fileMenuRoot = null
       if (view === null) localStorage.removeItem('bettergit.changesView'); else localStorage.setItem('bettergit.changesView', view)
     }, previousView)
+  }
+})
+
+test.skipIf(!playwright)('Show in History selects a branch tip without checking out, and focus narrows History without touching hidden branches', async () => {
+  await page.setViewportSize({ width: 1700, height: 800 })
+  const [M, A1, A2, B] = ['m', '1', '2', 'b'].map((c) => c.repeat(40))
+  await page.evaluate(({ M, A1, A2, B }: Record<string, string>) => {
+    const w = window as any
+    const { createElement, createRoot, App, markAllRead, setHiddenBranches } = w.under
+    markAllRead()
+    setHiddenBranches('/p/b', ['refs/heads/ai/two'])
+    const commit = (hash: string, parents: string[], refs: string[], subject: string, date: number) => ({ hash, parents, refs, author: 'A', email: 'a@x', date, subject })
+    const rows: Record<string, any> = {
+      [M]: commit(M, [B], ['HEAD -> main'], 'main work', 3), [A1]: commit(A1, [B], ['ai/one'], 'agent one', 2),
+      [A2]: commit(A2, [B], ['ai/two'], 'agent two', 4), [B]: commit(B, [], [], 'base', 1),
+    }
+    const branch = (name: string, hash: string, current = false) => ({ name, fullRef: `refs/heads/${name}`, upstreamRef: null, remote: false, current, upstream: null, hash, ahead: 0, behind: 0, gone: false })
+    w.show = { calls: [] as string[] }
+    Object.assign(w.bettergit, {
+      getConfig: async () => ({ sources: ['/p'], hidden: [], collapsed: [], groups: [], lastCloneDirectory: null,
+        settings: { theme: 'dark', appearance: {}, languages: {}, editorApp: 'none', terminalApp: 'none', customApps: [] } }),
+      getTree: async () => [{ kind: 'folder', path: '/p', name: 'projects', children: [{ kind: 'repo', path: '/p/b', name: 'b', branch: 'main' }] }],
+      repoLocks: async () => ({ seq: 0, holders: {} }),
+      onEvent: () => () => undefined,
+      status: async () => ({ head: 'main', headHash: M, upstream: null, ahead: 0, behind: 0, detached: false, changes: [] }),
+      branches: async () => [branch('main', M, true), branch('ai/one', A1), branch('ai/two', A2)],
+      switchBranch: async () => { w.show.calls.push('switch') },
+      // Focus walks one branch and HEAD; otherwise every branch not hidden.
+      history: async (_repo: string, skip: number, _limit: number, _authors: string[], hidden: string[], focus?: string) => {
+        w.show.calls.push(`history ${focus ?? `hidden=${hidden.join(',')}`}`)
+        const order = focus === 'refs/heads/ai/two' ? [A2, M, B] : focus === 'refs/heads/ai/one' ? [M, A1, B]
+          : hidden.includes('refs/heads/ai/two') ? [M, A1, B] : [A2, M, A1, B]
+        return order.slice(skip).map((hash) => rows[hash])
+      },
+    })
+    Object.setPrototypeOf(w.bettergit, new Proxy({}, { get: () => () => new Promise(() => undefined) }))
+    document.getElementById('root')!.style.cssText = 'height:780px;width:1700px'
+    w.showRoot = createRoot(document.getElementById('root'))
+    w.showRoot.render(createElement(App))
+  }, { M, A1, A2, B })
+  const listed = () => page.evaluate(() => [...document.querySelectorAll('.history-scroll li.commit')].map((li) => (li as HTMLElement).dataset.hash!.slice(0, 1)))
+  const picked = () => page.evaluate(() => (document.querySelector('.history-scroll li.commit[aria-selected="true"]') as HTMLElement | null)?.dataset.hash?.slice(0, 1) ?? null)
+  const bar = () => page.evaluate(() => { const el = document.querySelector('.history-focus'); return el ? `${el.classList.contains('on') ? 'on' : 'off'}: ${el.querySelector('span')!.textContent}` : null })
+  const showInHistory = async (name: string, hidden = false) => {
+    await page.locator('.branch-pill').click()
+    if (hidden) await page.getByRole('treeitem', { name: /^Hidden/ }).click()
+    await page.getByRole('button', { name: `Actions for ${name}` }).click()
+    await page.getByRole('menuitem', { name: /^Show in History/ }).click()
+  }
+  try {
+    await page.waitForSelector('.tree-row.repo', { timeout: 3000 })
+    await page.locator('.tree-row.repo', { hasText: 'b' }).click()
+    await page.locator('#tab-history').click()
+    await page.waitForFunction(() => document.querySelectorAll('.history-scroll li.commit').length === 3, undefined, { timeout: 3000 })
+    expect(await listed()).toEqual(['m', '1', 'b'])
+
+    // A shown branch: its tip is selected in the full graph, the picker closes, and nothing is checked out.
+    await showInHistory('ai/one')
+    await page.waitForFunction(() => (document.querySelector('.history-scroll li.commit[aria-selected="true"]') as HTMLElement | null)?.dataset.hash?.startsWith('1'), undefined, { timeout: 3000 })
+    expect(await page.locator('.branch-picker').count()).toBe(0)
+    expect(await bar()).toBe('off: Showing ai/one in the full graph.')
+
+    // Focus lists that branch and HEAD only, marked plainly, and Show all branches brings the full graph back.
+    await page.getByRole('button', { name: 'Focus', exact: true }).click()
+    await page.waitForFunction(() => document.querySelector('.history-focus.on'), undefined, { timeout: 3000 })
+    expect(await bar()).toBe('on: Only ai/one and HEAD are shown.')
+    expect(await page.evaluate(() => (window as any).show.calls.at(-1))).toBe('history refs/heads/ai/one')
+    await page.getByRole('button', { name: 'Show all branches', exact: true }).click()
+    await page.waitForFunction(() => document.querySelector('.history-focus:not(.on)'), undefined, { timeout: 3000 })
+    expect(await page.evaluate(() => (window as any).show.calls.at(-1))).toBe('history hidden=refs/heads/ai/two')
+    expect(await picked()).toBe('1')
+
+    // A hidden branch is focused at once, since no shown branch lists its tip. Its hidden setting stays as it was.
+    await showInHistory('ai/two', true)
+    await page.waitForFunction(() => (document.querySelector('.history-scroll li.commit[aria-selected="true"]') as HTMLElement | null)?.dataset.hash?.startsWith('2'), undefined, { timeout: 3000 })
+    expect(await listed()).toEqual(['2', 'm', 'b'])
+    expect(await bar()).toBe('on: Only ai/two and HEAD are shown.')
+    expect(await page.evaluate(() => (window as any).under.hiddenBranches('/p/b'))).toEqual(['refs/heads/ai/two'])
+
+    // Closing the bar turns focus off; the hidden branch leaves the graph again. Nothing was ever checked out.
+    await page.getByRole('button', { name: 'Stop showing ai/two' }).click()
+    await page.waitForFunction(() => !document.querySelector('.history-focus'), undefined, { timeout: 3000 })
+    await page.waitForFunction(() => document.querySelectorAll('.history-scroll li.commit').length === 3 && !document.querySelector('.history-scroll li.commit[data-hash^="2"]'), undefined, { timeout: 3000 })
+    expect(await page.evaluate(() => (window as any).show.calls.includes('switch'))).toBe(false)
+    expect(await page.evaluate(() => (window as any).under.hiddenBranches('/p/b'))).toEqual(['refs/heads/ai/two'])
+  } finally {
+    await page.evaluate(() => {
+      const w = window as any
+      w.showRoot.unmount()
+      Object.setPrototypeOf(w.bettergit, Object.prototype)
+      w.under.setHiddenBranches('/p/b', [])
+      w.under.markAllRead()
+    })
   }
 })
