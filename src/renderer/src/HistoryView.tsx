@@ -1,11 +1,14 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type RefObject, type UIEvent } from 'react'
+import { memo, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type RefObject, type UIEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { layoutGraph, startGraph, type GraphRow, type GraphState } from '../../main/git/graph'
 import type { Commit, CommitDetails } from '../../main/git/history'
 import { Avatar } from './Avatar'
+import type { Branch } from '../../main/git/ops'
+import { BranchChoices } from './BranchPicker'
+import type { RefItem } from './branch-tree'
 import type { DiffFile, MovedBlock, Patch } from '../../main/git/diff'
 import { CommitDialogs, commitItems, remoteWebBase, type CommitInput, type Prompt } from './CommitMenu'
-import { CommitStat, inListOrder, useFilesView } from './CommitStat'
+import { CommitStat, inListOrder, useFilesView, useHideTests, withoutTests } from './CommitStat'
 import { DiffView, countLines, type FileChoices } from './DiffView'
 import { DiffRail } from './DiffRail'
 import { Icon } from './Icons'
@@ -94,6 +97,12 @@ export function HistoryView({ repo, head, branch, revision, refreshes, listOpen,
   // only that branch and HEAD. Both are this view's own state: the saved hidden branches never change for them.
   const [spotlight, setSpotlight] = useState<{ ref: string; name: string } | null>(null)
   const [focus, setFocus] = useState<string | null>(null)
+  // The branch a focus leaves out, so only the focused branch's own commits show, as `git log base..focus`. It belongs to
+  // the focus it was picked for, so focusing another branch starts without one.
+  const [notOn, setNotOn] = useState<{ focus: string; ref: string; name: string } | null>(null)
+  const base = notOn && notOn.focus === focus ? notOn : null
+  // Leaving focus, by hand or because a branch is gone, drops the base, so focusing that branch again shows it whole.
+  useEffect(() => { if (!focus) setNotOn(null) }, [focus])
   // Why Show current branch could not show HEAD.
   const [jump, setJump] = useState<string | null>(null)
   const [selected, setSelected] = useState<string | null>(() => loadSession().places[repo]?.commit ?? null)
@@ -197,14 +206,14 @@ export function HistoryView({ repo, head, branch, revision, refreshes, listOpen,
   useEffect(() => {
     const gen = ++generation.current
     pageBusy.current = true
-    const key = JSON.stringify([repo, query, authors, hidden, focus])
+    const key = JSON.stringify([repo, query, authors, hidden, focus, base?.ref])
     const limit = key === listKey.current ? Math.max(PAGE, shownCount.current) : PAGE
     if (key !== listKey.current || refreshes !== refreshed.current) freshPending.current = true
     listKey.current = key
     refreshed.current = refreshes
     const load = query.trim()
-      ? api.searchHistory(repo, query.trim(), authors, hidden, focus ?? undefined)
-      : api.history(repo, 0, limit, authors, hidden, focus ?? undefined)
+      ? api.searchHistory(repo, query.trim(), authors, hidden, focus ?? undefined, base?.ref)
+      : api.history(repo, 0, limit, authors, hidden, focus ?? undefined, base?.ref)
     load.then((rows: Commit[]) => {
       // A reply for an older query, repo, or refresh must not overwrite the current list.
       if (gen !== generation.current) return
@@ -228,7 +237,7 @@ export function HistoryView({ repo, head, branch, revision, refreshes, listOpen,
       // A HEAD search waiting on this reply looks again, even when the list came back unchanged.
       if (headTarget.current) setListReplies((count) => count + 1)
     })
-  }, [repo, query, authors, hidden, focus, revision, refreshes])
+  }, [repo, query, authors, hidden, focus, base?.ref, revision, refreshes])
 
   // Errors go through the ref, so a parent render with a new callback starts no reload that could fail again.
   useEffect(() => {
@@ -428,6 +437,7 @@ export function HistoryView({ repo, head, branch, revision, refreshes, listOpen,
     setJump(null)
     setSpotlight(null)
     setFocus(null)
+    setNotOn(null)
   }, [repo])
   // Show in History: the tip is looked for as Show current branch looks for HEAD. A hidden branch is focused at once, since
   // no other branch lists its own commits; another is paged for first and focused only if paging cannot reach it.
@@ -438,6 +448,8 @@ export function HistoryView({ repo, head, branch, revision, refreshes, listOpen,
     const wanted = { ref: show.ref, name: show.name }
     setSpotlight(wanted)
     if (focus && focus !== show.ref) setFocus(null)
+    // A base can leave out the tip asked for, so the branch is shown whole again.
+    setNotOn(null)
     if (hidden.includes(show.ref)) setFocus(show.ref)
     if (query.trim()) setQuery('')
     headTarget.current = show.hash
@@ -454,6 +466,8 @@ export function HistoryView({ repo, head, branch, revision, refreshes, listOpen,
     if (query.trim() && !indexOf.has(head)) setQuery('')
     const own = branch ? `refs/heads/${branch}` : null
     if (own && hidden.includes(own)) setHiddenBranches(repo, hidden.filter((ref) => ref !== own))
+    // A base leaves HEAD out, so the focus goes back to listing it.
+    setNotOn(null)
     headTarget.current = head
     headAsked.current = true
     seekBranch.current = null
@@ -471,7 +485,11 @@ export function HistoryView({ repo, head, branch, revision, refreshes, listOpen,
   // The file list and the diff share one order, so the file marked at the diff's top walks the list top to bottom.
   // Sorted once per patch and layout, never per scroll.
   const [filesView, setFilesView] = useFilesView()
-  const shown = useMemo(() => patch && inListOrder(patch, filesView), [patch, filesView])
+  // Hidden test files leave the list and the diff alike.
+  const [hideTests, setHideTests] = useHideTests()
+  const kept = useMemo(() => patch && hideTests ? withoutTests(patch) : patch, [patch, hideTests])
+  const shown = useMemo(() => kept && inListOrder(kept, filesView), [kept, filesView])
+  const hiddenTests = patch && kept ? patch.files.length - kept.files.length : 0
   // A large patch's picked file, from the patch on screen. Another option or compare picks the same path from its own list.
   const large = patch?.large ? patch : null
   const onlyFile = large && onlyPath !== null ? large.files.find((file) => pathOf(file) === onlyPath) ?? null : null
@@ -561,7 +579,7 @@ export function HistoryView({ repo, head, branch, revision, refreshes, listOpen,
   // The heading already shows the subject, so the body under it leaves the subject out.
   const body = current ? bodyBelow(current.details.body, picked?.subject ?? '') : ''
   // A repo with no commits gets its own message in place of the selection hint.
-  const empty = exhausted && !commits.length && !query.trim() && !authors.length
+  const empty = exhausted && !commits.length && !query.trim() && !authors.length && !base
   const totals = compare ? totalLines(compare.files) : null
   // With no diff to show, the pane is loading, unless the commit's own diff failed to reload and no compare is on its way.
   const emptyHint = !patch ? (failed === detailKey && wanted === 'own' ? 'Could not load this diff.' : 'Loading…')
@@ -639,7 +657,7 @@ export function HistoryView({ repo, head, branch, revision, refreshes, listOpen,
     if (pageBusy.current) return
     const gen = generation.current
     pageBusy.current = true
-    api.history(repo, gitCount(commits), size, authors, hidden, focus ?? undefined).then((more: Commit[]) => {
+    api.history(repo, gitCount(commits), size, authors, hidden, focus ?? undefined, base?.ref).then((more: Commit[]) => {
       if (gen !== generation.current) return
       setCommits((shown) => {
         const seen = new Set(shown.map((commit) => commit.hash))
@@ -729,9 +747,13 @@ export function HistoryView({ repo, head, branch, revision, refreshes, listOpen,
           {spotlight && (
             <div className={`history-focus${focus === spotlight.ref ? ' on' : ''}`} role="group" aria-label={`${spotlight.name} in History`}>
               <Icon name="branch" />
-              <span>{focus === spotlight.ref
-                ? <>Only <strong>{spotlight.name}</strong> and HEAD are shown.</>
-                : <>Showing <strong>{spotlight.name}</strong> in the full graph.</>}</span>
+              <span>{focus !== spotlight.ref ? <>Showing <strong>{spotlight.name}</strong> in the full graph.</>
+                : base ? <>Only commits on <strong>{spotlight.name}</strong> that are not on <strong>{base.name}</strong>.</>
+                : <>Only <strong>{spotlight.name}</strong> and HEAD are shown.</>}</span>
+              {focus === spotlight.ref && (
+                <NotOnPicker repo={repo} focus={spotlight} base={base} onError={onError}
+                  onPick={(picked) => setNotOn(picked && { focus: spotlight.ref, ...picked })} />
+              )}
               <button type="button" onClick={() => setFocus(focus === spotlight.ref ? null : spotlight.ref)}
                 title={focus === spotlight.ref ? 'Show every branch again' : `List only ${spotlight.name} and HEAD`}>
                 {focus === spotlight.ref ? 'Show all branches' : 'Focus'}
@@ -764,7 +786,9 @@ export function HistoryView({ repo, head, branch, revision, refreshes, listOpen,
             />
             {!exhausted && !query.trim() && <button className="more" onClick={() => loadMore()}>Load more</button>}
             {!rows.length && !empty && exhausted && (
-              <EmptyState compact icon="noResults" title="No matching commits" hint={authors.length ? 'Try another search, or clear the author filter.' : 'Try a different search.'} />
+              <EmptyState compact icon="noResults" title="No matching commits" hint={query.trim() || authors.length
+                ? authors.length ? 'Try another search, or clear the author filter.' : 'Try a different search.'
+                : base && spotlight ? `${base.name} already has every commit on ${spotlight.name}.` : 'Try a different search.'} />
             )}
           </div>
         </div>
@@ -785,7 +809,8 @@ export function HistoryView({ repo, head, branch, revision, refreshes, listOpen,
                   </button>
                 )}
                 {!diffOpen && compareBar}
-                <CommitStat files={shown?.files ?? []} view={filesView} onView={setFilesView} onSelect={showFile} activeFiles={activeFiles} />
+                <CommitStat files={shown?.files ?? []} view={filesView} onView={setFilesView}
+                  hideTests={hideTests} onHideTests={setHideTests} hiddenTests={hiddenTests} onSelect={showFile} activeFiles={activeFiles} />
                 {!patch?.files.length && <p className="hint" tabIndex={-1}>{!selected ? 'Pick a commit to see its files.' : emptyHint ?? 'No changed files.'}</p>}
               </div>
               <div className={`splitter${details.collapsed || code.collapsed ? ' off' : ''}`} aria-label="Commit files width" {...detailHandle} {...details.splitterHandlers} />
@@ -1115,6 +1140,91 @@ function CommitMarker({ x, y, color, merge, tip, head }: { x: number; y: number;
 }
 
 // The author filter beside the search field: a button that opens a checklist of the repo's authors, and a chip per picked author.
+const POPOVER_WIDTH = 340
+
+// Picks the branch a focused branch is shown against, so History lists only the commits the focused branch has over it.
+// The branches are read on each open, so a branch fetched since the last open is listed.
+function NotOnPicker({ repo, focus, base, onPick, onError }: {
+  repo: string
+  focus: { ref: string; name: string }
+  base: { ref: string; name: string } | null
+  onPick: (base: { ref: string; name: string } | null) => void
+  onError: (error: unknown) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [branches, setBranches] = useState<Branch[] | null>(null)
+  const [query, setQuery] = useState('')
+  const [active, setActive] = useState<string | null>(null)
+  const box = useRef<HTMLDivElement>(null)
+  const sheet = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  // Drawn over the whole window from the trigger's place, since the History list column clips what overflows it.
+  const [at, setAt] = useState<{ top: number; left: number } | null>(null)
+  const id = useId()
+  const choices = useMemo(() => branches?.filter((branch) => branch.fullRef !== focus.ref) ?? [], [branches, focus.ref])
+
+  useEffect(() => {
+    if (!open) return
+    let stale = false
+    setQuery('')
+    setActive(base ? `i:${base.ref}` : null)
+    const rect = trigger.current?.getBoundingClientRect()
+    if (rect) setAt({ top: rect.bottom + 6, left: Math.max(8, Math.min(rect.left, window.innerWidth - POPOVER_WIDTH - 8)) })
+    api.branches(repo).then((next) => { if (!stale) setBranches(next) }).catch((failure: unknown) => { if (!stale) onError(failure) })
+    const close = (event: MouseEvent) => {
+      if (!box.current?.contains(event.target as Node) && !sheet.current?.contains(event.target as Node)) setOpen(false)
+    }
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      setOpen(false)
+      trigger.current?.focus()
+    }
+    document.addEventListener('mousedown', close)
+    document.addEventListener('keydown', onKey)
+    window.addEventListener('resize', dismiss)
+    return () => {
+      stale = true
+      document.removeEventListener('mousedown', close)
+      document.removeEventListener('keydown', onKey)
+      window.removeEventListener('resize', dismiss)
+    }
+  }, [open, repo, onError])
+  function dismiss() { setOpen(false) }
+  // The search box takes focus once the list is there, so typing narrows it at once.
+  useEffect(() => { if (open && branches) sheet.current?.querySelector('input')?.focus() }, [open, at, branches])
+
+  const pick = (item: RefItem) => {
+    if (item.kind !== 'branch') return
+    onPick({ ref: item.branch.fullRef, name: item.branch.name })
+    setOpen(false)
+    trigger.current?.focus()
+  }
+
+  return (
+    <div className="not-on-anchor" ref={box}>
+      <button ref={trigger} type="button" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((value) => !value)}
+        title={base ? `Pick another branch to leave out of ${focus.name}` : `Show only the commits ${focus.name} has over another branch`}>
+        {base ? `Not on ${base.name}` : 'Not on…'}
+      </button>
+      {base && (
+        <button type="button" className="icon-button" aria-label={`Include commits on ${base.name} again`} title={`Include commits on ${base.name} again`}
+          onClick={() => { onPick(null); trigger.current?.focus() }}>
+          <Icon name="close" />
+        </button>
+      )}
+      {open && at && createPortal(
+        <div ref={sheet} className="popover not-on-popover" role="dialog" aria-label={`Show commits on ${focus.name} that are not on`}
+          style={{ top: at.top, left: at.left, width: POPOVER_WIDTH }}>
+          {branches
+            ? <BranchChoices branches={choices} query={query} active={active} onQuery={setQuery} onActive={setActive} onPick={pick} id={id} disabled={false} />
+            : <p className="author-note">Loading…</p>}
+        </div>,
+        document.body,
+      )}
+    </div>
+  )
+}
+
 function AuthorFilter({ repo, authors, onChange, onError }: {
   repo: string
   authors: string[]

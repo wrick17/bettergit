@@ -2,6 +2,12 @@
 
 Each release publishes its section below as the GitHub Release notes. Add the section before you push the `v<version>` tag.
 
+## [0.1.31] - 2026-12-02
+
+### New
+- Not on…, in History's focus bar, shows only the commits the focused branch has that another branch lacks, like `git log dev..feat/x`. Pick the other branch from the searchable branch list. The close button next to it brings back the branch and HEAD.
+- A test-files toggle next to the list and tree toggle in History's Files panel hides test files from the commit's file list and diff. The summary counts the hidden files, and a commit that only changes tests says so. The setting is remembered between launches.
+
 ## [0.1.30] - 2026-12-02
 
 ### New

@@ -273,8 +273,8 @@ function registerIpc() {
     return config
   })
   ipcMain.handle('repo:status', async (_event, repoPath: string) => readStatus(assertKnownRepo(repoPath)))
-  ipcMain.handle('repo:history', (_event, repoPath: string, skip: number, limit: number, authors?: unknown, hidden?: unknown, focus?: unknown) =>
-    readHistory(assertKnownRepo(repoPath), skip, limit, authorList(authors), refList(hidden), refList([focus])[0]))
+  ipcMain.handle('repo:history', (_event, repoPath: string, skip: number, limit: number, authors?: unknown, hidden?: unknown, focus?: unknown, base?: unknown) =>
+    readHistory(assertKnownRepo(repoPath), skip, limit, authorList(authors), refList(hidden), refList([focus])[0], refList([base])[0]))
   ipcMain.handle('repo:authors', (_event, repoPath: string) => readAuthors(assertKnownRepo(repoPath)))
   // The picture is decoded and re-encoded here, so only an image that macOS can read ever reaches the renderer.
   const avatarFor = avatars((data) => {
@@ -406,8 +406,8 @@ function registerIpc() {
   handleWrite('repo:delete-untracked', (_event, repoPath: string, filePath: string) => ops.deleteUntracked(repoPath, filePath))
   // One hunk of one file. Main validates the request and cuts the patch from its own fresh diff.
   handleWrite('repo:hunk', (_event, repoPath: string, action: unknown, request: unknown) => applyHunk(repoPath, ...parseHunk(action, request)))
-  ipcMain.handle('repo:search', (_event, repoPath: string, query: string, authors?: unknown, hidden?: unknown, focus?: unknown) =>
-    searchHistory(assertKnownRepo(repoPath), query, authorList(authors), refList(hidden), refList([focus])[0]))
+  ipcMain.handle('repo:search', (_event, repoPath: string, query: string, authors?: unknown, hidden?: unknown, focus?: unknown, base?: unknown) =>
+    searchHistory(assertKnownRepo(repoPath), query, authorList(authors), refList(hidden), refList([focus])[0], refList([base])[0]))
   // Reads take no lock. The save runs under the repo lock, and it checks the fingerprint the renderer got at load.
   ipcMain.handle('repo:conflict-load', (_event, repoPath: string, filePath: string) => loadConflict(assertKnownRepo(repoPath), filePath))
   ipcMain.handle('repo:conflict-preview', (_event, repoPath: string, filePath: string, save: unknown) =>

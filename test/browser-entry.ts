@@ -42,7 +42,7 @@ function ActiveDiff({ files: patchFiles }: { files: DiffFile[] }) {
   const { files } = useMemo(() => inListOrder({ files: patchFiles, moves: [] }, view), [patchFiles, view])
   useEffect(active.probe, [active, files])
   return createElement('div', { style: { display: 'grid', gridTemplateColumns: '240px minmax(0, 1fr)', height: '400px' } },
-    createElement('div', { className: 'commit-info' }, createElement(CommitStat, { files, view, onView: setView, onSelect: () => undefined, activeFiles: active })),
+    createElement('div', { className: 'commit-info' }, createElement(CommitStat, { files, view, onView: setView, hideTests: false, onHideTests: () => undefined, hiddenTests: 0, onSelect: () => undefined, activeFiles: active })),
     createElement('div', { ref: pane, className: 'diff-pane', style: { overflow: 'auto' }, onScroll: active.probe }, createElement(DiffView, { files, moves: [] })))
 }
 
