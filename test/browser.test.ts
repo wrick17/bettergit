@@ -2665,9 +2665,9 @@ test.skipIf(!playwright)('Show in History selects a branch tip without checking 
       branches: async () => [branch('main', M, true), branch('ai/one', A1), branch('ai/two', A2)],
       switchBranch: async () => { w.show.calls.push('switch') },
       // Focus walks one branch and HEAD; otherwise every branch not hidden.
-      history: async (_repo: string, skip: number, _limit: number, _authors: string[], hidden: string[], focus?: string) => {
-        w.show.calls.push(`history ${focus ?? `hidden=${hidden.join(',')}`}`)
-        const order = focus === 'refs/heads/ai/two' ? [A2, M, B] : focus === 'refs/heads/ai/one' ? [M, A1, B]
+      history: async (_repo: string, skip: number, _limit: number, _authors: string[], hidden: string[], focus?: string, base?: string) => {
+        w.show.calls.push(`history ${focus ?? `hidden=${hidden.join(',')}`}${base ? ` ^${base}` : ''}`)
+        const order = focus === 'refs/heads/ai/one' && base ? [A1] : focus === 'refs/heads/ai/two' ? [A2, M, B] : focus === 'refs/heads/ai/one' ? [M, A1, B]
           : hidden.includes('refs/heads/ai/two') ? [M, A1, B] : [A2, M, A1, B]
         return order.slice(skip).map((hash) => rows[hash])
       },
@@ -2704,6 +2704,20 @@ test.skipIf(!playwright)('Show in History selects a branch tip without checking 
     await page.waitForFunction(() => document.querySelector('.history-focus.on'), undefined, { timeout: 3000 })
     expect(await bar()).toBe('on: Only ai/one and HEAD are shown.')
     expect(await page.evaluate(() => (window as any).show.calls.at(-1))).toBe('history refs/heads/ai/one')
+
+    // Not on… lists the other branches; picking one shows only the focused branch's commits over it, and its close
+    // button brings HEAD and the shared history back.
+    await page.getByRole('button', { name: 'Not on…', exact: true }).click()
+    expect(await page.getByRole('treeitem', { name: /ai\/one/ }).count()).toBe(0)
+    await page.getByRole('treeitem', { name: /^main/ }).click()
+    await page.waitForFunction(() => document.querySelectorAll('.history-scroll li.commit').length === 1, undefined, { timeout: 3000 })
+    expect(await listed()).toEqual(['1'])
+    expect(await bar()).toBe('on: Only commits on ai/one that are not on main.')
+    expect(await page.evaluate(() => (window as any).show.calls.at(-1))).toBe('history refs/heads/ai/one ^refs/heads/main')
+    expect(await page.locator('.not-on-popover').count()).toBe(0)
+    await page.getByRole('button', { name: 'Include commits on main again' }).click()
+    await page.waitForFunction(() => document.querySelectorAll('.history-scroll li.commit').length === 3, undefined, { timeout: 3000 })
+    expect(await bar()).toBe('on: Only ai/one and HEAD are shown.')
     await page.getByRole('button', { name: 'Show all branches', exact: true }).click()
     await page.waitForFunction(() => document.querySelector('.history-focus:not(.on)'), undefined, { timeout: 3000 })
     expect(await page.evaluate(() => (window as any).show.calls.at(-1))).toBe('history hidden=refs/heads/ai/two')

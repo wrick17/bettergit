@@ -1612,6 +1612,13 @@ describe('branch picker operations with real Git', () => {
     expect(await focused('refs/heads/local-base', both)).toEqual([tip, base])
     expect(await focused('refs/heads/main')).toEqual([base])
     await expect(focused('refs/heads/gone')).rejects.toThrow('gone no longer exists')
+    // A base leaves out every commit that branch has, HEAD included, as `git log base..focus`.
+    const over = async (focus: string, base: string) => (await readHistory(dir, 0, 10, [], [], focus, base)).map((entry) => entry.hash)
+    expect(await over('refs/heads/local-base', 'refs/heads/main')).toEqual([tip])
+    expect(await over('refs/heads/main', 'refs/heads/local-base')).toEqual([])
+    expect((await searchHistory(dir, 'topic', [], [], 'refs/heads/local-base', 'refs/heads/main')).map((entry) => entry.hash)).toEqual([tip])
+    expect(await searchHistory(dir, 'topic', [], [], 'refs/heads/local-base', 'refs/heads/local-base')).toEqual([])
+    await expect(over('refs/heads/local-base', 'refs/heads/gone')).rejects.toThrow('gone no longer exists')
   })
 
 })

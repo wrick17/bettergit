@@ -68,10 +68,14 @@ function authorArgs(authors: string[]): string[] {
 // detached HEAD, and checkpoint or backup refs are never tips. Hiding a branch drops only the commits no shown branch
 // reaches, so history it shares with a shown branch stays. Null when every branch is hidden. `hidden` is only compared
 // against Git's own ref list, never passed to Git. `focus` instead walks that one listed branch and HEAD, whatever is hidden.
-async function historyTips(repo: string, hidden: string[], focus?: string): Promise<{ args: string[]; input?: string } | null> {
+// With `base`, another listed branch, focus walks only the commits that branch lacks, as `git log base..focus`, without HEAD.
+async function historyTips(repo: string, hidden: string[], focus?: string, base?: string): Promise<{ args: string[]; input?: string } | null> {
   if (focus) {
     const listed = (await git(repo, ['for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/remotes'], { optionalLocks: true })).split('\n')
-    if (!listed.includes(focus)) throw new Error(`${focus.replace(/^refs\/(heads|remotes)\//, '')} no longer exists. Refresh to see the branches now.`)
+    for (const ref of base ? [focus, base] : [focus]) {
+      if (!listed.includes(ref)) throw new Error(`${ref.replace(/^refs\/(heads|remotes)\//, '')} no longer exists. Refresh to see the branches now.`)
+    }
+    if (base) return { args: ['--stdin'], input: `${focus}\n^${base}\n` }
     // An unborn HEAD has no commit to keep for context.
     const head = await gitOk(repo, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { optionalLocks: true })
     return { args: ['--stdin'], input: `${focus}\n${head ? 'HEAD\n' : ''}` }
@@ -91,8 +95,8 @@ async function historyTips(repo: string, hidden: string[], focus?: string): Prom
 // Commits from every shown local and remote branch, newest first. --date-order still lists every child before its parents
 // but keeps concurrent branches interleaved by time, like Sublime Merge, so a merge sits near the commits it brings in and
 // the graph holds few lines open at once. Pages are offset-based and count only matching commits.
-export async function readHistory(repo: string, skip: number, limit: number, authors: string[] = [], hidden: string[] = [], focus?: string): Promise<Commit[]> {
-  const tips = await historyTips(repo, hidden, focus)
+export async function readHistory(repo: string, skip: number, limit: number, authors: string[] = [], hidden: string[] = [], focus?: string, base?: string): Promise<Commit[]> {
+  const tips = await historyTips(repo, hidden, focus, base)
   if (!tips) return []
   const [output, stashes] = await Promise.all([
     git(repo, ['log', ...tips.args, '--date-order', ...authorArgs(authors), `--skip=${skip}`, `-n`, String(limit), `--format=${LOG_FORMAT}`], {
@@ -252,8 +256,8 @@ export async function fileHistory(repo: string, path: string, limit = 200): Prom
   return parseLog(output)
 }
 
-export async function searchHistory(repo: string, query: string, authors: string[] = [], hidden: string[] = [], focus?: string, limit = 200): Promise<Commit[]> {
-  const tips = await historyTips(repo, hidden, focus)
+export async function searchHistory(repo: string, query: string, authors: string[] = [], hidden: string[] = [], focus?: string, base?: string, limit = 200): Promise<Commit[]> {
+  const tips = await historyTips(repo, hidden, focus, base)
   if (!tips) return []
   // -F/--fixed-strings keeps user text literal; -i matches case-insensitively in messages.
   // With an author filter, the message is matched as an escaped basic regexp instead, since -F would also apply to the author patterns.

@@ -1044,6 +1044,10 @@ input[type='checkbox'] { accent-color: var(--accent); margin: 0; }
 .history-focus > button:not(.icon-button) { flex: none; height: 24px; padding: 0 8px; font-size: inherit; }
 .history-focus > .icon-button { flex: none; width: 24px; height: 24px; }
 .history-focus.on { background: var(--accent-fill); color: var(--on-accent); }
+.not-on-anchor { position: relative; flex: none; display: flex; align-items: center; gap: 2px; }
+.not-on-anchor > button:not(.icon-button) { height: 24px; max-width: 220px; padding: 0 8px; font-size: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.not-on-anchor > .icon-button { width: 24px; height: 24px; }
+.not-on-popover { top: 30px; right: 0; width: min(340px, 80vw); padding: 8px; color: var(--text); }
 .history-focus.on > svg, .history-focus.on strong { color: var(--on-accent); }
 .author-count {
   position: absolute; top: 1px; right: 0; min-width: 15px; height: 15px; padding: 0 4px; border-radius: var(--radius-pill);

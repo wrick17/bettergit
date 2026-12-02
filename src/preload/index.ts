@@ -38,9 +38,9 @@ const api = {
   openUpdatePage: () => invoke('update:page') as Promise<void>,
   status: (repo: string) => invoke('repo:status', repo),
   // `hidden` lists branches hidden in the app, by full ref. History walks from every other branch.
-  // `focus`, a branch's full ref, lists only that branch and HEAD.
-  history: (repo: string, skip: number, limit: number, authors: string[] = [], hidden: string[] = [], focus?: string) => invoke('repo:history', repo, skip, limit, authors, hidden, focus),
-  searchHistory: (repo: string, query: string, authors: string[] = [], hidden: string[] = [], focus?: string) => invoke('repo:search', repo, query, authors, hidden, focus),
+  // `focus`, a branch's full ref, lists only that branch and HEAD. With `base`, another branch's full ref, only focus's commits that base lacks.
+  history: (repo: string, skip: number, limit: number, authors: string[] = [], hidden: string[] = [], focus?: string, base?: string) => invoke('repo:history', repo, skip, limit, authors, hidden, focus, base),
+  searchHistory: (repo: string, query: string, authors: string[] = [], hidden: string[] = [], focus?: string, base?: string) => invoke('repo:search', repo, query, authors, hidden, focus, base),
   authors: (repo: string) => invoke('repo:authors', repo) as Promise<{ name: string; count: number }[]>,
   // An author's picture as a PNG data URL, or null when there is none or it could not be loaded.
   avatar: (email: string) => invoke('avatar:get', email) as Promise<string | null>,
