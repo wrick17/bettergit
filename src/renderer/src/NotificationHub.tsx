@@ -1,13 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Icon } from './Icons'
-import { clearLatest, isFetchFailure, markAllRead, markRead, TOAST_MS, useLatestNotification, useNotifications } from './notifications'
+import { clearLatest, isFetchFailure, markAllRead, markRead, useLatestNotification, useNotifications } from './notifications'
 import { describeFailure } from './repo-busy'
 
 // The failures the user has not marked as read. A bell with the unread count opens the list, where each failure can take
 // the user to its repo, retry a failed fetch there, and be marked read. Each shows a plain summary and next step, with Git's
-// own text under Details. The newest failure is also announced briefly, without taking focus.
+// own text under Details. A new failure opens the list on its own, without taking focus, so the user sees what failed.
 // Portalled out of the app root, which goes inert under a dialog, so the hub stays usable while a dialog is open.
+const dialogOpen = () => document.querySelector('[role="dialog"]') !== null
+
 export function NotificationHub({ onGo, onRetryFetch, children }: {
   // Opens the repo in this window. False when it is no longer in the sidebar.
   onGo: (repo: string) => boolean
@@ -25,12 +27,36 @@ export function NotificationHub({ onGo, onRetryFetch, children }: {
   const panel = useRef<HTMLElement>(null)
   // Where focus was before the hub opened, for when the last entry is marked read and the bell goes.
   const opener = useRef<HTMLElement | null>(null)
+  // Only an open the user asked for moves focus into the list; one a failure caused leaves focus where the user is.
+  const focusOnOpen = useRef(false)
+  // The failure that opened the list, read out by screen readers since focus stays put.
+  const [announced, setAnnounced] = useState('')
 
+  // A failure while a dialog is open waits for it to close, so the list never covers the dialog's buttons. A dialog shows
+  // its own failures inline.
+  const [waiting, setWaiting] = useState(false)
+  const openQuietly = () => {
+    if (!open) { opener.current = document.activeElement as HTMLElement | null; focusOnOpen.current = false }
+    setOpen(true)
+  }
+  // Background work repeats a failure quietly (notify's quietRepeat), so only new or user-run failures open the list.
   useEffect(() => {
     if (!latest) return
-    const timer = window.setTimeout(clearLatest, TOAST_MS)
-    return () => window.clearTimeout(timer)
+    setAnnounced(`${latest.action} failed`)
+    clearLatest()
+    if (dialogOpen()) setWaiting(true)
+    else openQuietly()
   }, [latest])
+  useEffect(() => {
+    if (!waiting) return
+    const observer = new MutationObserver(() => {
+      if (dialogOpen()) return
+      setWaiting(false)
+      openQuietly()
+    })
+    observer.observe(document.body, { childList: true, subtree: true })
+    return () => observer.disconnect()
+  }, [waiting])
 
   useEffect(() => {
     if (list.length || !open) return
@@ -39,11 +65,12 @@ export function NotificationHub({ onGo, onRetryFetch, children }: {
   }, [list.length, open])
 
   useLayoutEffect(() => {
-    if (open) panel.current?.focus()
+    if (open && focusOnOpen.current) panel.current?.focus()
   }, [open])
 
   const show = () => {
     if (!open) opener.current = document.activeElement as HTMLElement | null
+    focusOnOpen.current = true
     clearLatest()
     setOpen(true)
   }
@@ -69,16 +96,10 @@ export function NotificationHub({ onGo, onRetryFetch, children }: {
       event.stopPropagation()
       close()
     }}>
-      {/* Mounted while empty, so a new failure or update is announced when it fills. The two stack, never overlap. */}
+      {/* Mounted while empty, so a failure or an update is announced when it fills. */}
       <div className="notify-toast-region" role="status" aria-live="polite">
+        {announced && <span className="notify-announce">{announced}</span>}
         {children}
-        {latest && !open && (
-          <div className="notify-toast">
-            <Icon name="warning" />
-            <span><strong>{latest.action} failed</strong> {describeFailure(latest.reason).summary}</span>
-            <button type="button" onClick={show}>View</button>
-          </div>
-        )}
       </div>
       {open && list.length > 0 && (
         <section

@@ -15,7 +15,7 @@ import { Sidebar } from './Sidebar'
 import type { MenuAction } from '../../main/menu'
 import type { FetchReport } from '../../main/background'
 import { ChangesView } from './ChangesView'
-import { HistoryView } from './HistoryView'
+import { HistoryView, type ShowInHistory } from './HistoryView'
 import { ActionsMenu } from './OverflowBar'
 import { RepoDialogs, repoItems, type RepoDialog } from './RepoMenu'
 import { CloneDialog, SettingsDialog } from './Dialogs'
@@ -500,6 +500,8 @@ function RepoPane({ titlebar, repo, editorApp, terminalApp, tab, onTab, sidebarO
   const [note, setNote] = useState<string | null>(null)
   const [dialog, setDialog] = useState<RepoDialog | null>(null)
   const [branchPickerOpen, setBranchPickerOpen] = useState(false)
+  // The branch the picker last asked History to show, for this repo, until History takes it.
+  const [showInHistory, setShowInHistory] = useState<(ShowInHistory & { repo: string }) | null>(null)
   useEffect(() => {
     if (!note) return
     const timer = window.setTimeout(() => setNote(null), TOAST_MS)
@@ -602,9 +604,8 @@ function RepoPane({ titlebar, repo, editorApp, terminalApp, tab, onTab, sidebarO
               </span>
             )}
           </div>
-          <span className="build-pill" title={api.packaged === true ? 'Installed release build' : 'Development build, not packaged'}>
-            {api.packaged === true ? 'Release' : 'Dev'}
-          </span>
+          {/* Only a development run is labelled; an installed release shows nothing. */}
+          {api.packaged !== true && <span className="build-label" title="Development build, not packaged">Dev</span>}
           <div className="toolbar-actions">
             <ActionsMenu items={repoItems({
               repo: repo.path, status, busy, run, onTab, onNote: setNote, onError, onDialog: setDialog,
@@ -627,7 +628,8 @@ function RepoPane({ titlebar, repo, editorApp, terminalApp, tab, onTab, sidebarO
       )}
       {branchPickerOpen && <BranchPicker repo={repo.path} branches={branches} headHash={status?.headHash ?? null}
         conflicts={conflicts}
-        onRefresh={() => load(revision)} onChanged={onChanged} onClose={() => setBranchPickerOpen(false)} onOpenRepo={onOpenRepo} />}
+        onRefresh={() => load(revision)} onChanged={onChanged} onClose={() => setBranchPickerOpen(false)} onOpenRepo={onOpenRepo}
+        onShowInHistory={(picked) => { setShowInHistory({ repo: repo.path, ref: picked.fullRef, name: picked.name, hash: picked.hash }); onTab('history') }} />}
       {note && <p className="repo-note" role="status" onClick={() => setNote(null)}>{note}</p>}
       {operation && <OperationBar operation={operation} conflicts={conflicts} busy={busy}
         onContinue={() => settle('continue-operation', () => api.continueOperation(repo.path, operation))}
@@ -669,7 +671,8 @@ function RepoPane({ titlebar, repo, editorApp, terminalApp, tab, onTab, sidebarO
       {tab === 'history' && (
         <div id="panel-history" role="tabpanel" aria-labelledby="tab-history" style={PANEL_STYLE}>
           <HistoryView repo={repo.path} head={status?.headHash ?? null} branch={status?.head ?? null} revision={revision} refreshes={refreshes}
-            listOpen={listOpen} detailOpen={detailOpen} diffOpen={diffOpen} onShowDiff={onShowDiff} onError={viewErrors.history} onChanged={onChanged} />
+            listOpen={listOpen} detailOpen={detailOpen} diffOpen={diffOpen} onShowDiff={onShowDiff} onError={viewErrors.history} onChanged={onChanged}
+            show={showInHistory?.repo === repo.path ? showInHistory : null} onShown={() => setShowInHistory(null)} />
         </div>
       )}
     </EditorContext.Provider>

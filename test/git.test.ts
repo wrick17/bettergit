@@ -14,7 +14,7 @@ import { readHistory, fileHistory, readAuthors, searchHistory, commitDetails, co
 import { readStatus } from '../src/main/git/status'
 import { readBranches, switchBranch, createBranch, branchFromCommit, readStashes, createBackupRef, restoreBackup, stagePaths, unstagePaths, commit, readWorktrees, checkoutDetached, pull, pullFrom, resetToUpstream, cherryPick, stashAction } from '../src/main/git/ops'
 import { deleteUntracked, deleteWithWitness, discardPaths, fetchAll, push, stashPush } from '../src/main/git/ops'
-import { deleteBranch, renameBranch, setUpstream, unsetUpstream } from '../src/main/git/ops'
+import { branchUnmerged, deleteBranch, renameBranch, setUpstream, unsetUpstream } from '../src/main/git/ops'
 import { abortOperation, continueOperation, deleteRemoteBranch, mergeBranch, rebaseBranch } from '../src/main/git/ops'
 import { DEFAULT_CONFIG, saveConfig } from '../src/main/config'
 import { cleanup, freshSample } from './helpers'
@@ -1540,6 +1540,12 @@ describe('branch picker operations with real Git', () => {
     const topic = await select(dir, 'refs/heads/local-base')
     // Unmerged into HEAD with no upstream: the safe delete refuses, keeps the commit and names its tip. So do the checked-out
     // branch and an identity whose commit changed since it was shown.
+    // The read-only check predicts the same refusal, so the delete asks once (#86), and a merged branch passes it.
+    expect(await branchUnmerged(dir, topic)).toEqual({ tip: tip.slice(0, 7), into: 'HEAD' })
+    await git(dir, ['branch', 'merged', 'HEAD'])
+    const merged = await select(dir, 'refs/heads/merged')
+    expect(await branchUnmerged(dir, merged)).toBeNull()
+    expect(await deleteBranch(dir, merged)).toEqual({ unmerged: null })
     expect(await deleteBranch(dir, topic)).toEqual({ unmerged: { tip: tip.slice(0, 7), into: 'HEAD' } })
     expect(await sha(dir, 'refs/heads/local-base')).toBe(tip)
     await expect(deleteBranch(dir, topic, 'yes')).rejects.toThrow('Invalid force flag')
@@ -1601,6 +1607,11 @@ describe('branch picker operations with real Git', () => {
     expect(await hashes(both)).toEqual([base])
     expect(await searchHistory(dir, 'topic', [], both)).toEqual([])
     expect(await hashes([...both, 'refs/heads/main'])).toEqual([])
+    // Focus (Show in History) lists one branch and HEAD, whatever is hidden, and never another branch's commits.
+    const focused = async (focus: string, hidden: string[] = []) => (await readHistory(dir, 0, 10, [], hidden, focus)).map((entry) => entry.hash)
+    expect(await focused('refs/heads/local-base', both)).toEqual([tip, base])
+    expect(await focused('refs/heads/main')).toEqual([base])
+    await expect(focused('refs/heads/gone')).rejects.toThrow('gone no longer exists')
   })
 
 })

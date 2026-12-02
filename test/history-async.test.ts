@@ -335,7 +335,7 @@ console.log('compare selection and restore cases passed')
   assert.deepEqual(calls.commit.map((c) => c.args[1]), ['A'], 'the newest commit was not opened')
   find(tree, (p) => p.authors && p.onChange).onChange(['x'])
   render(); await flush()
-  assert.deepEqual(pages.at(-1), ['/repo', 0, 300, ['x'], []])
+  assert.deepEqual(pages.at(-1), ['/repo', 0, 300, ['x'], [], undefined])
   unmount()
   window.bettergit.history = history
 }

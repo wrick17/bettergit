@@ -210,7 +210,7 @@ const conflictTitle = (count: number) => `${count} unresolved conflicted file${c
 
 type Extras = { tags: Tag[] | null; stashes: Stash[] | null; worktrees: Worktree[] | null }
 
-export function BranchPicker({ repo, branches, headHash, conflicts, onRefresh, onChanged, onClose, onOpenRepo }: {
+export function BranchPicker({ repo, branches, headHash, conflicts, onRefresh, onChanged, onClose, onOpenRepo, onShowInHistory }: {
   repo: string
   branches: Branch[]
   headHash: string | null
@@ -219,6 +219,8 @@ export function BranchPicker({ repo, branches, headHash, conflicts, onRefresh, o
   onChanged: () => void
   onClose: () => void
   onOpenRepo?: (path: string) => void
+  // Selects the branch's tip in History without checking anything out.
+  onShowInHistory?: (branch: Branch) => void
 }) {
   const id = useId()
   const dialog = useRef<HTMLFormElement>(null)
@@ -363,6 +365,8 @@ export function BranchPicker({ repo, branches, headHash, conflicts, onRefresh, o
     return [
       { key: 'checkout', group: 'checkout', icon: 'branch', label: `Checkout ${branch.name}`, blocked: branch.current ? 'Already checked out' : writing,
         onClick: () => void pick({ kind: 'branch', branch }) },
+      ...(onShowInHistory ? [{ key: 'show-in-history', group: 'checkout', icon: 'locate', label: 'Show in History',
+        detail: 'Nothing is checked out', onClick: () => { onShowInHistory(branch); onClose() } } satisfies BarItem] : []),
       { key: 'create-from', group: 'checkout', icon: 'plus', label: `Create Branch From ${branch.name}…`,
         onClick: () => { setBase(identity(branch)); changeMode('create') } },
       // A remote branch is never renamed, deleted or given an upstream from here: each would need a push.
