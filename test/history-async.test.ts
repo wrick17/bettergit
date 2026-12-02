@@ -335,7 +335,7 @@ console.log('compare selection and restore cases passed')
   assert.deepEqual(calls.commit.map((c) => c.args[1]), ['A'], 'the newest commit was not opened')
   find(tree, (p) => p.authors && p.onChange).onChange(['x'])
   render(); await flush()
-  assert.deepEqual(pages.at(-1), ['/repo', 0, 300, ['x'], [], undefined])
+  assert.deepEqual(pages.at(-1), ['/repo', 0, 300, ['x'], [], undefined, undefined])
   unmount()
   window.bettergit.history = history
 }
@@ -996,7 +996,7 @@ Object.assign(globalThis, {
 const react = require('react')
 react.useSyncExternalStore = (_subscribe, snapshot) => snapshot()
 const { renderToStaticMarkup } = await import('react-dom/server')
-const { CommitStat, inListOrder } = await import('./src/renderer/src/CommitStat')
+const { CommitStat, inListOrder, withoutTests } = await import('./src/renderer/src/CommitStat')
 const file = (oldPath, newPath, status) => ({ oldPath, newPath, status, binary: false, hunks: [] })
 const files = [
   file('src/old/a.ts', 'src/lib/a.ts', 'renamed'),
@@ -1006,8 +1006,8 @@ const files = [
   file('src/z.ts', 'src/z.ts', 'modified'),
 ]
 const view = () => stored.get('bettergit.commitFilesView') === 'tree' ? 'tree' : 'list'
-const labelsOf = (patch) => [...renderToStaticMarkup(react.createElement(CommitStat, { files: inListOrder(patch, view()).files, view: view(), onView() {}, onSelect() {} }))
-  .matchAll(/aria-label="([^"]*)"/g)].map((match) => match[1]).filter((label) => !/view|layout|Changed files/.test(label))
+const labelsOf = (patch) => [...renderToStaticMarkup(react.createElement(CommitStat, { files: inListOrder(patch, view()).files, view: view(), onView() {}, hideTests: false, onHideTests() {}, hiddenTests: 0, onSelect() {} }))
+  .matchAll(/aria-label="([^"]*)"/g)].map((match) => match[1]).filter((label) => !/view|layout|Changed files|Test files/.test(label))
 const labels = () => labelsOf({ files, moves: [] })
 // The diff's files, as History hands them to DiffView, named the way the list's file rows name them.
 const diffOrder = (patch) => inListOrder(patch, view()).files.map((file) => file.newPath ?? file.oldPath)
@@ -1048,6 +1048,14 @@ assert.deepEqual(diffOrder(reported), rowOrder(reported), 'tree: the diff follow
 assert.deepEqual(diffOrder({ files, moves: [] }), rowOrder({ files, moves: [] }), 'tree: renames and deletions keep their row')
 // Moves name files by index, so they follow package.json and index.ts to their new places.
 assert.deepEqual(inListOrder(reported, 'tree').moves, [{ from: [{ file: 3, line: 1 }], to: [{ file: 1, line: 1 }] }])
+// Hidden test files leave the list and its diff, the summary counts them, and a commit of only tests says so.
+const mixed = { files: [file('src/a.ts', 'src/a.ts', 'modified'), file('test/a.test.ts', 'test/a.test.ts', 'modified')], moves: [{ from: [{ file: 1, line: 1 }], to: [{ file: 0, line: 1 }] }] }
+const kept = withoutTests(mixed)
+assert.deepEqual(kept, { files: [mixed.files[0]], moves: [] }, 'a move with an end in a hidden test file goes with it')
+const stat = (shown, hiddenTests) => renderToStaticMarkup(react.createElement(CommitStat, { files: shown, view: 'list', onView() {}, hideTests: true, onHideTests() {}, hiddenTests, onSelect() {} }))
+assert.match(stat(kept.files, 1), /1 test file hidden/)
+assert.match(stat(kept.files, 1), /aria-label="Test files: hidden/)
+assert.match(stat([], 2), /Only test files changed/)
 console.log('commit tree cases passed')
 `
 

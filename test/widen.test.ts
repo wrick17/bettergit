@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test'
 import { detectMoves, parseDiff, type LineRef, type DiffFile } from '../src/main/git/diff'
-import { orderFiles, shareFiles, swapFile } from '../src/renderer/src/widen'
+import { orderFiles, pickFiles, shareFiles, swapFile } from '../src/renderer/src/widen'
+import { isTestPath } from '../src/renderer/src/paths'
 
 // Three lines leave a.ts and arrive in b.ts. a.ts is shown again with more context, as a per-file widen does.
 const NARROW_A = `diff --git a/a.ts b/a.ts
@@ -78,4 +79,14 @@ test('a reload keeps unchanged files as the same objects, and an unchanged reloa
   const shared = shareFiles(first, edited)
   expect(shared.files[0]).toBe(edited.files[0])
   expect(shared.files[1]).toBe(first.files[1])
+})
+
+test('test files are told apart by common folder and name conventions', () => {
+  const tests = ['test/git.test.ts', 'src/a/__tests__/x.tsx', 'pkg/foo_test.go', 'app/spec/models/user_spec.rb', 'tests/test_api.py',
+    'src/Button.spec.jsx', 'Tests/AppTests/LoginTests.swift', 'src/test/java/FooTest.java', 'src/__snapshots__/a.snap']
+  const others = ['src/latest.ts', 'src/contest/entry.ts', 'docs/testing.md', 'src/attestation.ts', 'Test.java', 'src/main/git/history.ts']
+  expect(tests.filter((path) => !isTestPath(path))).toEqual([])
+  expect(others.filter(isTestPath)).toEqual([])
+  const file = (path: string) => ({ newPath: path, oldPath: path, status: 'modified', hunks: [] }) as unknown as DiffFile
+  expect(pickFiles({ files: [file('a.ts'), file('a.test.ts')], moves: [] }, (path) => !isTestPath(path)).files.map((f) => f.newPath)).toEqual(['a.ts'])
 })

@@ -5,8 +5,8 @@ import { buildTree, treeOrder, type Folder } from './commit-tree'
 import { countLines } from './DiffView'
 import { FileIcon, FolderIcon } from './FileIcon'
 import { Icon, IconButton, toggleLabel } from './Icons'
-import { splitPath } from './paths'
-import { orderFiles } from './widen'
+import { isTestPath, splitPath } from './paths'
+import { orderFiles, pickFiles } from './widen'
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`
 
@@ -24,6 +24,21 @@ export function useFilesView() {
   }, [])
   return [view, choose] as const
 }
+
+const TESTS_KEY = 'bettergit.hideTestFiles'
+
+// Whether History leaves test files out of a commit's file list and diff, remembered across commits and launches.
+export function useHideTests() {
+  const [hide, setHide] = useState(() => localStorage.getItem(TESTS_KEY) === 'true')
+  const choose = useCallback((next: boolean) => {
+    localStorage.setItem(TESTS_KEY, String(next))
+    setHide(next)
+  }, [])
+  return [hide, choose] as const
+}
+
+// The patch without its test files. Moves with an end in a test file go with it.
+export const withoutTests = (patch: { files: DiffFile[]; moves: MovedBlock[] }) => pickFiles(patch, (path) => !isTestPath(path))
 
 // The patch with its files in the order the list draws them, so the diff beside it reads top to bottom with the list.
 // The flat list is the patch order. Moves name files by index, so orderFiles carries them along.
@@ -43,10 +58,14 @@ interface Entry {
 // Counts come from the parsed patch, not the --stat text: --stat lists a rename as a delete plus an add.
 // `files` come in list order (inListOrder), so an Entry's index is also the file's place in the diff.
 // `activeFiles` names the file at the top of the code diff. Its row is marked and kept on screen, without selecting it.
-export function CommitStat({ files, view, onView, onSelect, activeFiles }: {
+// `hiddenTests` counts the test files left out of `files` while `hideTests` is on.
+export function CommitStat({ files, view, onView, hideTests, onHideTests, hiddenTests, onSelect, activeFiles }: {
   files: DiffFile[]
   view: FilesView
   onView: (view: FilesView) => void
+  hideTests: boolean
+  onHideTests: (hide: boolean) => void
+  hiddenTests: number
   onSelect: (path: string) => void
   activeFiles?: ActiveFiles
 }) {
@@ -60,7 +79,7 @@ export function CommitStat({ files, view, onView, onSelect, activeFiles }: {
   const blockRef = useRef<HTMLDivElement>(null)
   const inView = useActiveFile(activeFiles)?.path ?? null
   useKeepInView(blockRef, inView === null ? null : `${view}:${inView}`)
-  if (!files.length) return null
+  if (!files.length && !hiddenTests) return null
   const insertions = counts.reduce((sum, count) => sum + count.adds, 0)
   const deletions = counts.reduce((sum, count) => sum + count.dels, 0)
   const toggleFolder = (path: string) => setCollapsed((prev) => {
@@ -96,12 +115,20 @@ export function CommitStat({ files, view, onView, onSelect, activeFiles }: {
     <div className="commit-stat-block" ref={blockRef}>
       <div className="commit-stat-head">
         <span className="file-list-title">Files</span>
-        <div className="changes-view-toggle" role="group" aria-label="Commit file layout">
-          <IconButton icon="listFlat" label={view === 'list' ? 'List view: on' : toggleLabel('List view: off', 'show files as a flat list')} active={view === 'list'} onClick={() => onView('list')} />
-          <IconButton icon="listTree" label={view === 'tree' ? 'Tree view: on' : toggleLabel('Tree view: off', 'show files in folders')} active={view === 'tree'} onClick={() => onView('tree')} />
+        <div className="commit-stat-tools">
+          <div className="changes-view-toggle" role="group" aria-label="Test files">
+            <IconButton icon="tests" active={hideTests} onClick={() => onHideTests(!hideTests)}
+              label={hideTests ? toggleLabel('Test files: hidden', 'show test files') : toggleLabel('Test files: shown', 'hide test files')} />
+          </div>
+          <div className="changes-view-toggle" role="group" aria-label="Commit file layout">
+            <IconButton icon="listFlat" label={view === 'list' ? 'List view: on' : toggleLabel('List view: off', 'show files as a flat list')} active={view === 'list'} onClick={() => onView('list')} />
+            <IconButton icon="listTree" label={view === 'tree' ? 'Tree view: on' : toggleLabel('Tree view: off', 'show files in folders')} active={view === 'tree'} onClick={() => onView('tree')} />
+          </div>
         </div>
       </div>
-      {tree ? (
+      {!files.length ? (
+        <p className="hint">Only test files changed.</p>
+      ) : tree ? (
         <div className="tree commit-stat-tree" role="tree" aria-label="Changed files">
           <TreeLevel folder={tree} collapsed={collapsed} onToggleFolder={toggleFolder} renderFile={(entry) => (
             <div key={entry.index} role="treeitem">
@@ -118,6 +145,7 @@ export function CommitStat({ files, view, onView, onSelect, activeFiles }: {
         <span>{plural(files.length, 'file')}</span>
         <span className="add">+{insertions}</span>
         <span className="del">−{deletions}</span>
+        {hiddenTests > 0 && <span>{plural(hiddenTests, 'test file')} hidden</span>}
       </p>
     </div>
   )

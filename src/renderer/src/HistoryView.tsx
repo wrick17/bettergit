@@ -8,7 +8,7 @@ import { BranchChoices } from './BranchPicker'
 import type { RefItem } from './branch-tree'
 import type { DiffFile, MovedBlock, Patch } from '../../main/git/diff'
 import { CommitDialogs, commitItems, remoteWebBase, type CommitInput, type Prompt } from './CommitMenu'
-import { CommitStat, inListOrder, useFilesView } from './CommitStat'
+import { CommitStat, inListOrder, useFilesView, useHideTests, withoutTests } from './CommitStat'
 import { DiffView, countLines, type FileChoices } from './DiffView'
 import { DiffRail } from './DiffRail'
 import { Icon } from './Icons'
@@ -479,7 +479,11 @@ export function HistoryView({ repo, head, branch, revision, refreshes, listOpen,
   // The file list and the diff share one order, so the file marked at the diff's top walks the list top to bottom.
   // Sorted once per patch and layout, never per scroll.
   const [filesView, setFilesView] = useFilesView()
-  const shown = useMemo(() => patch && inListOrder(patch, filesView), [patch, filesView])
+  // Hidden test files leave the list and the diff alike.
+  const [hideTests, setHideTests] = useHideTests()
+  const kept = useMemo(() => patch && hideTests ? withoutTests(patch) : patch, [patch, hideTests])
+  const shown = useMemo(() => kept && inListOrder(kept, filesView), [kept, filesView])
+  const hiddenTests = patch && kept ? patch.files.length - kept.files.length : 0
   // A large patch's picked file, from the patch on screen. Another option or compare picks the same path from its own list.
   const large = patch?.large ? patch : null
   const onlyFile = large && onlyPath !== null ? large.files.find((file) => pathOf(file) === onlyPath) ?? null : null
@@ -799,7 +803,8 @@ export function HistoryView({ repo, head, branch, revision, refreshes, listOpen,
                   </button>
                 )}
                 {!diffOpen && compareBar}
-                <CommitStat files={shown?.files ?? []} view={filesView} onView={setFilesView} onSelect={showFile} activeFiles={activeFiles} />
+                <CommitStat files={shown?.files ?? []} view={filesView} onView={setFilesView}
+                  hideTests={hideTests} onHideTests={setHideTests} hiddenTests={hiddenTests} onSelect={showFile} activeFiles={activeFiles} />
                 {!patch?.files.length && <p className="hint" tabIndex={-1}>{!selected ? 'Pick a commit to see its files.' : emptyHint ?? 'No changed files.'}</p>}
               </div>
               <div className={`splitter${details.collapsed || code.collapsed ? ' off' : ''}`} aria-label="Commit files width" {...detailHandle} {...details.splitterHandlers} />
@@ -1129,6 +1134,8 @@ function CommitMarker({ x, y, color, merge, tip, head }: { x: number; y: number;
 }
 
 // The author filter beside the search field: a button that opens a checklist of the repo's authors, and a chip per picked author.
+const POPOVER_WIDTH = 340
+
 // Picks the branch a focused branch is shown against, so History lists only the commits the focused branch has over it.
 // The branches are read on each open, so a branch fetched since the last open is listed.
 function NotOnPicker({ repo, focus, base, onPick, onError }: {
@@ -1143,7 +1150,10 @@ function NotOnPicker({ repo, focus, base, onPick, onError }: {
   const [query, setQuery] = useState('')
   const [active, setActive] = useState<string | null>(null)
   const box = useRef<HTMLDivElement>(null)
+  const sheet = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
+  // Drawn over the whole window from the trigger's place, since the History list column clips what overflows it.
+  const [at, setAt] = useState<{ top: number; left: number } | null>(null)
   const id = useId()
   const choices = useMemo(() => branches?.filter((branch) => branch.fullRef !== focus.ref) ?? [], [branches, focus.ref])
 
@@ -1152,8 +1162,12 @@ function NotOnPicker({ repo, focus, base, onPick, onError }: {
     let stale = false
     setQuery('')
     setActive(base ? `i:${base.ref}` : null)
+    const rect = trigger.current?.getBoundingClientRect()
+    if (rect) setAt({ top: rect.bottom + 6, left: Math.max(8, Math.min(rect.left, window.innerWidth - POPOVER_WIDTH - 8)) })
     api.branches(repo).then((next) => { if (!stale) setBranches(next) }).catch((failure: unknown) => { if (!stale) onError(failure) })
-    const close = (event: MouseEvent) => { if (!box.current?.contains(event.target as Node)) setOpen(false) }
+    const close = (event: MouseEvent) => {
+      if (!box.current?.contains(event.target as Node) && !sheet.current?.contains(event.target as Node)) setOpen(false)
+    }
     const onKey = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Escape') return
       setOpen(false)
@@ -1161,12 +1175,17 @@ function NotOnPicker({ repo, focus, base, onPick, onError }: {
     }
     document.addEventListener('mousedown', close)
     document.addEventListener('keydown', onKey)
+    window.addEventListener('resize', dismiss)
     return () => {
       stale = true
       document.removeEventListener('mousedown', close)
       document.removeEventListener('keydown', onKey)
+      window.removeEventListener('resize', dismiss)
     }
   }, [open, repo, onError])
+  function dismiss() { setOpen(false) }
+  // The search box takes focus once the list is there, so typing narrows it at once.
+  useEffect(() => { if (open && branches) sheet.current?.querySelector('input')?.focus() }, [open, at, branches])
 
   const pick = (item: RefItem) => {
     if (item.kind !== 'branch') return
@@ -1187,12 +1206,14 @@ function NotOnPicker({ repo, focus, base, onPick, onError }: {
           <Icon name="close" />
         </button>
       )}
-      {open && (
-        <div className="popover not-on-popover" role="dialog" aria-label={`Show commits on ${focus.name} that are not on`}>
+      {open && at && createPortal(
+        <div ref={sheet} className="popover not-on-popover" role="dialog" aria-label={`Show commits on ${focus.name} that are not on`}
+          style={{ top: at.top, left: at.left, width: POPOVER_WIDTH }}>
           {branches
             ? <BranchChoices branches={choices} query={query} active={active} onQuery={setQuery} onActive={setActive} onPick={pick} id={id} disabled={false} />
             : <p className="author-note">Loading…</p>}
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   )

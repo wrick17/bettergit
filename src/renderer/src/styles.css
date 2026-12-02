@@ -975,6 +975,7 @@ input[type='checkbox'] { accent-color: var(--accent); margin: 0; }
 /* Commit detail stat: one row per changed file (CommitStat.tsx). Rows match the Changes list: 28px, 13.5px names, 12px counts. */
 .commit-stat-block { display: grid; gap: 6px; }
 .commit-stat-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.commit-stat-tools { display: flex; align-items: center; gap: 6px; }
 .commit-stat-list { margin: 0; padding: 0; list-style: none; }
 .commit-stat-row { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; height: var(--row-h-eff); padding: 0 4px; background: transparent; box-shadow: none; text-align: left; }
 .commit-stat-row:hover { background: var(--hover); }
@@ -1047,7 +1048,7 @@ input[type='checkbox'] { accent-color: var(--accent); margin: 0; }
 .not-on-anchor { position: relative; flex: none; display: flex; align-items: center; gap: 2px; }
 .not-on-anchor > button:not(.icon-button) { height: 24px; max-width: 220px; padding: 0 8px; font-size: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .not-on-anchor > .icon-button { width: 24px; height: 24px; }
-.not-on-popover { top: 30px; right: 0; width: min(340px, 80vw); padding: 8px; color: var(--text); }
+.not-on-popover { position: fixed; max-width: calc(100vw - 16px); padding: 8px; color: var(--text); transform-origin: top left; }
 .history-focus.on > svg, .history-focus.on strong { color: var(--on-accent); }
 .author-count {
   position: absolute; top: 1px; right: 0; min-width: 15px; height: 15px; padding: 0 4px; border-radius: var(--radius-pill);
