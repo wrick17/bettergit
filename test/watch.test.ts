@@ -58,3 +58,19 @@ test('a source folder that no longer exists is skipped, and the other sources ar
     rmSync(source, { recursive: true, force: true })
   }
 })
+
+test('events macOS dropped refresh the tree and every repo in the source', async () => {
+  const source = mkdtempSync(path.join(tmpdir(), 'bettergit-watch-'))
+  try {
+    mkdirSync(path.join(source, 'a/.git'), { recursive: true })
+    mkdirSync(path.join(source, 'group/b/.git'), { recursive: true })
+    const event = await new Promise<WatchEvent>((resolve) => {
+      const watcher = new SourceWatcher(resolve, 0) as unknown as { rescan: (source: string) => Promise<void> }
+      void watcher.rescan(source)
+    })
+    expect(event.tree).toBe(true)
+    expect(event.repos.sort()).toEqual([path.join(source, 'a'), path.join(source, 'group/b')])
+  } finally {
+    rmSync(source, { recursive: true, force: true })
+  }
+})
