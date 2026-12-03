@@ -174,6 +174,14 @@ export function App() {
     return () => { offChanged(); offFetch(); offAppError(); offDirty() }
   }, [refreshTree])
 
+  // Coming back to the window reloads the open repo, for changes the watcher missed: events macOS dropped, or a stopped
+  // merge resolved in a linked worktree whose git dir is outside the sources.
+  useEffect(() => {
+    const onFocus = () => setRevision((value) => value + 1)
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [])
+
   // Rescans every source, recounts each repo's changes and commits to push and pull from local refs, and reloads the open
   // repo's views. A repo Git cannot read is reported and the rest still count. While a sidebar batch runs, the views still
   // reload but the rescan waits for the batch.
@@ -556,15 +564,7 @@ function RepoPane({ titlebar, repo, editorApp, terminalApp, tab, onTab, sidebarO
     return runRepoWrite(repo.path, label, action, { onError, reload: onChanged })
   }
 
-  // A stopped merge, rebase, cherry-pick or revert can be resolved outside BetterGit, in a linked worktree whose git dir
-  // the watcher may not see. While one is stopped, coming back to the window reads the status again.
   const operation = status?.operation ?? null
-  useEffect(() => {
-    if (!operation) return
-    const onFocus = () => { load(revision).catch((failure: unknown) => onError(new ActionError(`Loading ${repo.name}`, failure, repo.path))) }
-    window.addEventListener('focus', onFocus)
-    return () => window.removeEventListener('focus', onFocus)
-  }, [operation, load, revision])
 
   // Continue and Abort reload on failure too: a failed continue can stop again at the next conflict.
   const settle = (label: string, action: () => Promise<unknown>) => {

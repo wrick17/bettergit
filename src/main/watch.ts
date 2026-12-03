@@ -1,6 +1,7 @@
 import path from 'node:path'
 import { existsSync, realpathSync } from 'node:fs'
 import watcher from '@parcel/watcher'
+import { flattenRepos, scanFolder } from './scan'
 
 // Directories whose churn would drown out real changes. Git internals are watched selectively below.
 const IGNORED = ['**/node_modules/**', '**/.git/objects/**', '**/.git/logs/**', '**/.git/lfs/**']
@@ -30,8 +31,9 @@ export class SourceWatcher {
       try {
         const real = realpathSync(source)
         const subscription = await watcher.subscribe(source, (error, events) => {
-          if (error) return
-          for (const event of events) this.record(source, path.join(source, path.relative(real, event.path)))
+          // FSEvents drops events under load (a build, an install) and asks for a rescan, so any repo there may have changed.
+          if (error) void this.rescan(source)
+          for (const event of events ?? []) this.record(source, path.join(source, path.relative(real, event.path)))
         }, { ignore: IGNORED })
         this.subscriptions.push(subscription)
       } catch (error) {
@@ -54,10 +56,22 @@ export class SourceWatcher {
     const outsideRepos = gitIndex === -1 && !repoRoots.length && relative !== '' && !path.basename(file).startsWith('.')
     const tree = (gitIndex !== -1 && gitIndex === parts.length - 1) || headChanged || outsideRepos
     if (tree) this.isRepo.clear()
+    const items = repoRoots.map((root) => `repo:${root}`)
+    if (tree) items.push(`tree:${source}`)
+    if (!repoRoots.length && !tree) items.push(`repo:${source}`)
+    this.add(items)
+  }
+
+  // Reports every repo in the source as changed, and the tree, when the events that said what changed were lost.
+  private async rescan(source: string) {
+    const node = await scanFolder(source).catch(() => null)
+    this.isRepo.clear()
+    this.add([`tree:${source}`, ...(node ? flattenRepos(node) : []).map((repo) => `repo:${repo.path}`)])
+  }
+
+  private add(items: string[]) {
     const bucket = this.pending.get('batch') ?? new Set<string>()
-    if (tree) bucket.add(`tree:${source}`)
-    for (const root of repoRoots) bucket.add(`repo:${root}`)
-    if (!repoRoots.length && !tree) bucket.add(`repo:${source}`)
+    for (const item of items) bucket.add(item)
     this.pending.set('batch', bucket)
     if (this.timer) clearTimeout(this.timer)
     this.timer = setTimeout(() => this.flush(), this.delayMs)

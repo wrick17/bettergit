@@ -2,6 +2,11 @@
 
 Each release publishes its section below as the GitHub Release notes. Add the section before you push the `v<version>` tag.
 
+## [0.1.32] - 2026-12-03
+
+### Fixed
+- Changes no longer shows an old diff after a file changes on disk. When macOS drops file events during heavy disk activity, such as a build or an install, BetterGit now rescans the folder and reloads its repos instead of missing the change. Switching back to the BetterGit window also reloads the open repo. (#89)
+
 ## [0.1.31] - 2026-12-02
 
 ### New
