@@ -44,6 +44,15 @@ export interface WindowState {
   maximized: boolean
 }
 
+export type SandboxAccessKind = 'ssh' | 'gitconfig'
+
+export interface SandboxAccessEntry {
+  path: string
+  bookmark: string
+}
+
+export type SandboxAccess = Partial<Record<SandboxAccessKind, SandboxAccessEntry>>
+
 export interface AppConfig {
   // Folders and single repos added to the sidebar, in the order the user added them.
   sources: string[]
@@ -54,6 +63,8 @@ export interface AppConfig {
   lastCloneDirectory: string | null
   // Base64 security-scoped bookmarks for Mac App Store sandbox persistence across launches.
   bookmarks?: Record<string, string>
+  // Optional user-granted bookmarks to ~/.ssh or ~/.gitconfig inside the Mac App Store sandbox.
+  sandboxAccess?: SandboxAccess
   // Missing in config files written before window state was saved.
   window?: WindowState
 }
@@ -136,12 +147,28 @@ function normalizeWindow(input: unknown): WindowState | undefined {
   return { x, y, width, height, maximized: maximized === true }
 }
 
+function isValidBookmarkValue(value: unknown): value is string {
+  return typeof value === 'string' && value !== '' && value.length <= 100_000 && !/[\0\n\r]/.test(value)
+}
+
 function normalizeBookmarks(input: unknown): Record<string, string> | undefined {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) return undefined
   const entries = Object.entries(input).filter(([key, value]) =>
-    typeof key === 'string' && key !== '' && !key.includes('\0')
-    && typeof value === 'string' && value !== '' && value.length <= 100_000 && !/[\0\n\r]/.test(value))
+    typeof key === 'string' && key !== '' && !key.includes('\0') && isValidBookmarkValue(value))
   return entries.length ? Object.fromEntries(entries) : undefined
+}
+
+function normalizeSandboxAccess(input: unknown): SandboxAccess | undefined {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) return undefined
+  const source = input as Record<string, unknown>
+  const out: SandboxAccess = {}
+  for (const kind of ['ssh', 'gitconfig'] as const) {
+    const entry = source[kind] as Partial<SandboxAccessEntry> | undefined
+    if (entry && typeof entry === 'object' && typeof entry.path === 'string' && entry.path !== '' && !entry.path.includes('\0') && isValidBookmarkValue(entry.bookmark)) {
+      out[kind] = { path: entry.path, bookmark: entry.bookmark }
+    }
+  }
+  return out.ssh || out.gitconfig ? out : undefined
 }
 
 export function pruneBookmarks(
@@ -193,6 +220,7 @@ export function normalizeConfig(input: unknown): AppConfig {
   const source = (typeof input === 'object' && input !== null ? input : {}) as Partial<AppConfig>
   const strings = (value: unknown) => (Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [])
   const bookmarks = normalizeBookmarks(source.bookmarks)
+  const sandboxAccess = normalizeSandboxAccess(source.sandboxAccess)
   return {
     sources: strings(source.sources),
     hidden: strings(source.hidden),
@@ -204,6 +232,7 @@ export function normalizeConfig(input: unknown): AppConfig {
     settings: normalizeSettings(source.settings),
     lastCloneDirectory: typeof source.lastCloneDirectory === 'string' ? source.lastCloneDirectory : null,
     ...(bookmarks ? { bookmarks } : {}),
+    ...(sandboxAccess ? { sandboxAccess } : {}),
     window: normalizeWindow(source.window),
   }
 }

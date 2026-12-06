@@ -1,8 +1,10 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, screen, shell } from 'electron'
+import os from 'node:os'
 import path from 'node:path'
 import { mkdirSync, statSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
-import { createBookmarkAccess, loadConfig, normalizeConfig, pruneBookmarks, saveConfig, saveConfigSync, type AppConfig, type WindowState } from './config'
+import { createBookmarkAccess, loadConfig, normalizeConfig, pruneBookmarks, saveConfig, saveConfigSync, type AppConfig, type SandboxAccessKind, type WindowState } from './config'
+import { configureGitRuntime, resolveGitRuntime } from './git/exec'
 import { openFileInApp, openRepoInApp, readWorkingFile, resolveFileTarget, writeWorkingFile } from './editor'
 import { customApp, installedApps, isAppBundle, mergeApps, resolveApp } from './apps'
 import { flattenRepos, isRepo, repoNode, scanFolder, type TreeNode } from './scan'
@@ -54,6 +56,29 @@ const bookmarkAccess = typeof createBookmarkAccess === 'function'
   ? createBookmarkAccess((bookmark) => (app as { startAccessingSecurityScopedResource?: (data: string) => unknown }).startAccessingSecurityScopedResource?.(bookmark))
   : { activate: () => false, activateAll: () => {}, release: () => {}, releaseAll: () => {}, count: () => 0 }
 const pendingFolderBookmarks = new Map<string, string>()
+
+function realHomeDir(): string {
+  try {
+    return os.userInfo().homedir || os.homedir()
+  } catch {
+    return os.homedir()
+  }
+}
+
+function syncGitRuntime() {
+  if (typeof configureGitRuntime !== 'function' || typeof resolveGitRuntime !== 'function') return
+  const base = resolveGitRuntime()
+  const mas = Boolean((process as { mas?: boolean }).mas)
+  if (!mas && !base) return configureGitRuntime(null)
+  configureGitRuntime({
+    bin: base?.bin ?? 'git',
+    execPath: base?.execPath ?? '',
+    ...(base?.templateDir ? { templateDir: base.templateDir } : {}),
+    knownHostsFile: path.join(app.getPath('userData'), 'known_hosts'),
+    ...(config?.sandboxAccess?.ssh?.path ? { sshDir: config.sandboxAccess.ssh.path } : {}),
+    ...(config?.sandboxAccess?.gitconfig?.path ? { gitConfigGlobal: config.sandboxAccess.gitconfig.path } : {}),
+  })
+}
 let fetcher: BackgroundFetcher | null = null
 let mainWindow: BrowserWindow | null = null
 const updater = createUpdater((state) => sendToRenderer('update:state', state))
@@ -252,8 +277,50 @@ function registerIpc() {
     // Appearance merges too, so a one-field patch keeps the other saved fields. normalizeConfig validates each field.
     const appearance = { ...config.settings.appearance, ...(patch.settings?.appearance ?? {}) }
     // Security-scoped bookmarks are issued only by native open dialogs in main, never accepted from the renderer.
-    const { bookmarks: _ignoredBookmarks, ...safePatch } = patch
-    await persist(normalizeConfig({ ...config, ...safePatch, bookmarks: config.bookmarks, settings: { ...config.settings, ...(patch.settings ?? {}), customApps, appearance } }))
+    const { bookmarks: _ignoredBookmarks, sandboxAccess: _ignoredSandbox, ...safePatch } = patch
+    await persist(normalizeConfig({
+      ...config,
+      ...safePatch,
+      bookmarks: config.bookmarks,
+      sandboxAccess: config.sandboxAccess,
+      settings: { ...config.settings, ...(patch.settings ?? {}), customApps, appearance },
+    }))
+    return config
+  })
+  ipcMain.handle('sandbox:pick', async (event, kind: unknown) => {
+    if (kind !== 'ssh' && kind !== 'gitconfig') throw new Error('Unknown sandbox access kind.')
+    const window = BrowserWindow.fromWebContents(event.sender)
+    const home = realHomeDir()
+    const picked = await dialog.showOpenDialog(window!, kind === 'ssh'
+      ? {
+          defaultPath: path.join(home, '.ssh'),
+          properties: ['openDirectory', 'showHiddenFiles'],
+          securityScopedBookmarks: true,
+          message: 'Select your .ssh folder to let BetterGit read SSH config, known_hosts, and keys inside the App Sandbox.',
+        }
+      : {
+          defaultPath: path.join(home, '.gitconfig'),
+          properties: ['openFile', 'showHiddenFiles'],
+          securityScopedBookmarks: true,
+          message: 'Select your .gitconfig file to let BetterGit use your global Git configuration inside the App Sandbox.',
+        })
+    if (picked.canceled || !picked.filePaths[0]) return config
+    const chosen = path.resolve(picked.filePaths[0])
+    const bookmark = picked.bookmarks?.[0] ?? ''
+    if (bookmark) bookmarkAccess.activate(`sandbox:${kind}`, bookmark)
+    const nextSandbox = { ...(config.sandboxAccess ?? {}), [kind]: { path: chosen, bookmark } }
+    await persist(normalizeConfig({ ...config, sandboxAccess: nextSandbox }))
+    syncGitRuntime()
+    return config
+  })
+  ipcMain.handle('sandbox:clear', async (_event, kind: unknown) => {
+    if (kind !== 'ssh' && kind !== 'gitconfig') throw new Error('Unknown sandbox access kind.')
+    bookmarkAccess.release(`sandbox:${kind}`)
+    const nextSandbox = { ...(config.sandboxAccess ?? {}) }
+    delete nextSandbox[kind as SandboxAccessKind]
+    const { sandboxAccess: _dropped, ...rest } = config
+    await persist(normalizeConfig({ ...rest, ...(nextSandbox.ssh || nextSandbox.gitconfig ? { sandboxAccess: nextSandbox } : {}) }))
+    syncGitRuntime()
     return config
   })
   ipcMain.handle('sources:tree', async () => {
@@ -655,6 +722,9 @@ app.whenReady().then(async () => {
   }
   config = await loadConfig(configFile())
   bookmarkAccess.activateAll(config.bookmarks)
+  if (config.sandboxAccess?.ssh?.bookmark) bookmarkAccess.activate('sandbox:ssh', config.sandboxAccess.ssh.bookmark)
+  if (config.sandboxAccess?.gitconfig?.bookmark) bookmarkAccess.activate('sandbox:gitconfig', config.sandboxAccess.gitconfig.bookmark)
+  syncGitRuntime()
   nativeTheme.themeSource = config.settings.theme
   // The renderer waits for the icon theme before its first frame, so its files start loading now, alongside the window.
   if (config.settings.appearance?.iconTheme) loadTheme('icons', config.settings.appearance.iconTheme)?.catch(() => {})

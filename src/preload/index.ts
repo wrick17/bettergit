@@ -1,4 +1,5 @@
 import type { CommitIdentity, IdentityScope } from '../shared/identity'
+import type { AppConfig, SandboxAccessKind } from '../main/config'
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { DiffFile, MovedBlock, Patch } from '../main/git/diff'
 import type { HunkAction, HunkRequest } from '../main/git/hunks'
@@ -22,6 +23,8 @@ const api = {
   mas: Boolean((process as { mas?: boolean }).mas),
   getConfig: () => invoke('config:get'),
   updateConfig: (patch: unknown) => invoke('config:update', patch),
+  pickSandboxAccess: (kind: SandboxAccessKind) => invoke('sandbox:pick', kind) as Promise<AppConfig>,
+  clearSandboxAccess: (kind: SandboxAccessKind) => invoke('sandbox:clear', kind) as Promise<AppConfig>,
   getTree: () => invoke('sources:tree'),
   // Counts one repo's changes and commits to push and pull again, for a sidebar Refresh on that repo.
   refreshRepo: (repo: string) => invoke('repo:refresh', repo) as Promise<void>,

@@ -3,6 +3,7 @@ out/
 fixtures/
 dist/
 .dev/
+build/mas-git/
 .DS_Store
 
 # Signing material never belongs in the repo.
