@@ -107,12 +107,12 @@ jobs:
           MAS_INSTALLER_LINK: ${{ secrets.MAS_INSTALLER_LINK }}
           MAS_INSTALLER_KEY_PASSWORD: ${{ secrets.MAS_INSTALLER_KEY_PASSWORD }}
           MAS_PROVISIONING_PROFILE: ${{ secrets.MAS_PROVISIONING_PROFILE }}
-          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          MAS_APPLE_API_KEY_P8: ${{ secrets.MAS_APPLE_API_KEY_P8 || secrets.APPLE_API_KEY_P8 }}
+          MAS_APPLE_API_KEY_ID: ${{ secrets.MAS_APPLE_API_KEY_ID || secrets.APPLE_API_KEY_ID }}
+          MAS_APPLE_API_ISSUER: ${{ secrets.MAS_APPLE_API_ISSUER || secrets.APPLE_API_ISSUER }}
         run: |
           mas_only=(MAS_CSC_LINK MAS_CSC_KEY_PASSWORD MAS_INSTALLER_LINK MAS_INSTALLER_KEY_PASSWORD MAS_PROVISIONING_PROFILE)
-          all_vars=("${mas_only[@]}" APPLE_API_KEY_P8 APPLE_API_KEY_ID APPLE_API_ISSUER)
+          all_vars=("${mas_only[@]}" MAS_APPLE_API_KEY_P8 MAS_APPLE_API_KEY_ID MAS_APPLE_API_ISSUER)
           mas_set=0
           missing=()
           for name in "${mas_only[@]}"; do
@@ -139,8 +139,8 @@ jobs:
         if: steps.mas_check.outputs.enabled == 'true'
         env:
           MAS_PROVISIONING_PROFILE: ${{ secrets.MAS_PROVISIONING_PROFILE }}
-          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          MAS_APPLE_API_KEY_P8: ${{ secrets.MAS_APPLE_API_KEY_P8 || secrets.APPLE_API_KEY_P8 }}
+          MAS_APPLE_API_KEY_ID: ${{ secrets.MAS_APPLE_API_KEY_ID || secrets.APPLE_API_KEY_ID }}
         run: |
           profile="$RUNNER_TEMP/BetterGit_Mac_App_Store.provisionprofile"
           (umask 077; printf '%s' "$MAS_PROVISIONING_PROFILE" | base64 --decode > "$profile")
@@ -149,7 +149,7 @@ jobs:
           keys_dir="$HOME/.appstoreconnect/private_keys"
           mkdir -p "$keys_dir"
           chmod 700 "$keys_dir"
-          (umask 077; printf '%s\n' "$APPLE_API_KEY_P8" > "$keys_dir/AuthKey_${APPLE_API_KEY_ID}.p8")
+          (umask 077; printf '%s\n' "$MAS_APPLE_API_KEY_P8" > "$keys_dir/AuthKey_${MAS_APPLE_API_KEY_ID}.p8")
 
           mkdir -p "$RUNNER_TEMP/app-builder"
           echo "APP_BUILDER_TMP_DIR=$RUNNER_TEMP/app-builder" >> "$GITHUB_ENV"
@@ -166,22 +166,22 @@ jobs:
       - name: Upload to App Store Connect
         if: steps.mas_check.outputs.enabled == 'true'
         env:
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          MAS_APPLE_API_KEY_ID: ${{ secrets.MAS_APPLE_API_KEY_ID || secrets.APPLE_API_KEY_ID }}
+          MAS_APPLE_API_ISSUER: ${{ secrets.MAS_APPLE_API_ISSUER || secrets.APPLE_API_ISSUER }}
         run: |
           pkg="dist/mas-arm64/BetterGit-${GITHUB_REF_NAME#v}-arm64.pkg"
           xcrun altool --upload-app -f "$pkg" -t macos \
-            --apiKey "$APPLE_API_KEY_ID" --apiIssuer "$APPLE_API_ISSUER"
+            --apiKey "$MAS_APPLE_API_KEY_ID" --apiIssuer "$MAS_APPLE_API_ISSUER"
 
       - name: Remove key material
         if: always()
         env:
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          MAS_APPLE_API_KEY_ID: ${{ secrets.MAS_APPLE_API_KEY_ID || secrets.APPLE_API_KEY_ID }}
         run: |
           for keychain in "$RUNNER_TEMP"/app-builder/*.keychain; do
             [ -e "$keychain" ] && security delete-keychain "$keychain"
           done
           rm -rf "$RUNNER_TEMP/BetterGit_Mac_App_Store.provisionprofile" "$RUNNER_TEMP/app-builder"
-          if [ -n "${APPLE_API_KEY_ID:-}" ]; then
-            rm -f "$HOME/.appstoreconnect/private_keys/AuthKey_${APPLE_API_KEY_ID}.p8"
+          if [ -n "${MAS_APPLE_API_KEY_ID:-}" ]; then
+            rm -f "$HOME/.appstoreconnect/private_keys/AuthKey_${MAS_APPLE_API_KEY_ID}.p8"
           fi

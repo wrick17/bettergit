@@ -139,9 +139,9 @@ When a `v*` tag is pushed, `.github/workflows/release.yml` also runs an `app_sto
 | `MAS_INSTALLER_LINK` | Base64 of the **3rd Party Mac Developer Installer** `.p12` |
 | `MAS_INSTALLER_KEY_PASSWORD` | Password used when exporting `MAS_INSTALLER_LINK` |
 | `MAS_PROVISIONING_PROFILE` | Base64 of the **Mac App Store Connect** `.provisionprofile` |
-| `APPLE_API_KEY_P8` | Contents of `AuthKey_<KEYID>.p8` (App Manager or Developer role) |
-| `APPLE_API_KEY_ID` | App Store Connect API Key ID |
-| `APPLE_API_ISSUER` | App Store Connect Issuer ID |
+| `MAS_APPLE_API_KEY_P8` | Contents of `AuthKey_<KEYID>.p8` (falls back to `APPLE_API_KEY_P8`) |
+| `MAS_APPLE_API_KEY_ID` | App Store Connect API Key ID (falls back to `APPLE_API_KEY_ID`) |
+| `MAS_APPLE_API_ISSUER` | App Store Connect Issuer ID (falls back to `APPLE_API_ISSUER`) |
 
 Note: App Store Connect rejects duplicate `CFBundleVersion` uploads, so bump `package.json` `"version"` and add a `## [<version>] - <date>` section to `CHANGELOG.md` before every `v<version>` tag.
 
