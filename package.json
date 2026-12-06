@@ -1,7 +1,7 @@
 {
   "name": "bettergit",
   "productName": "BetterGit",
-  "version": "0.1.32",
+  "version": "0.2.0",
   "private": true,
   "description": "Mac-only Git client with a multi-repo sidebar, inspired by Sublime Merge.",
   "main": "./out/main/index.js",
@@ -86,10 +86,18 @@
       "hardenedRuntime": false,
       "entitlements": "build/entitlements.mas.plist",
       "entitlementsInherit": "build/entitlements.mas.inherit.plist",
+      "extendInfo": {
+        "ITSAppUsesNonExemptEncryption": false,
+        "CFBundleIconName": "AppIcon"
+      },
       "extraResources": [
         {
           "from": "build/mas-git",
           "to": "git"
+        },
+        {
+          "from": "build/mas/Assets.car",
+          "to": "Assets.car"
         }
       ]
     },

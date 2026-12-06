@@ -31,6 +31,7 @@ fi
 
 version="$(bun -p 'require("./package.json").version')"
 scripts/fetch-mas-git.sh
+scripts/build-mas-icons.sh
 rm -rf dist
 bun run build
 bunx electron-builder --mac "$target" --arm64 --publish never \

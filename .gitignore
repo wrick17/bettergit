@@ -3,6 +3,7 @@ out/
 fixtures/
 dist/
 .dev/
+build/mas/
 build/mas-git/
 .DS_Store
 
