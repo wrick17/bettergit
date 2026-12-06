@@ -52,6 +52,8 @@ export interface AppConfig {
   groups: RepoGroup[]
   settings: Settings
   lastCloneDirectory: string | null
+  // Base64 security-scoped bookmarks for Mac App Store sandbox persistence across launches.
+  bookmarks?: Record<string, string>
   // Missing in config files written before window state was saved.
   window?: WindowState
 }
@@ -134,10 +136,63 @@ function normalizeWindow(input: unknown): WindowState | undefined {
   return { x, y, width, height, maximized: maximized === true }
 }
 
+function normalizeBookmarks(input: unknown): Record<string, string> | undefined {
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) return undefined
+  const entries = Object.entries(input).filter(([key, value]) =>
+    typeof key === 'string' && key !== '' && !key.includes('\0')
+    && typeof value === 'string' && value !== '' && value.length <= 100_000 && !/[\0\n\r]/.test(value))
+  return entries.length ? Object.fromEntries(entries) : undefined
+}
+
+export function pruneBookmarks(
+  bookmarks: Record<string, string> | undefined,
+  sources: readonly string[],
+  lastCloneDirectory: string | null,
+): Record<string, string> | undefined {
+  if (!bookmarks) return undefined
+  const kept = Object.entries(bookmarks).filter(([key]) =>
+    key === lastCloneDirectory
+    || sources.some((source) => source === key || source.startsWith(key + path.sep)))
+  return kept.length ? Object.fromEntries(kept) : undefined
+}
+
+// Tracks active macOS security-scoped resource accesses so each saved folder stays readable across launches
+// and is released cleanly when removed or on quit.
+export function createBookmarkAccess(starter?: (bookmark: string) => unknown) {
+  const active = new Map<string, () => void>()
+  const release = (targetPath: string) => {
+    const key = path.resolve(targetPath)
+    const stop = active.get(key)
+    if (!stop) return
+    active.delete(key)
+    try { stop() } catch { /* ignore release failures on shutdown */ }
+  }
+  const activate = (targetPath: string, bookmark: string | undefined): boolean => {
+    if (!bookmark || typeof starter !== 'function') return false
+    const key = path.resolve(targetPath)
+    release(key)
+    try {
+      const stop = starter(bookmark)
+      active.set(key, typeof stop === 'function' ? (stop as () => void) : () => {})
+      return true
+    } catch {
+      return false
+    }
+  }
+  const activateAll = (bookmarks: Record<string, string> | undefined) => {
+    for (const [key, bookmark] of Object.entries(bookmarks ?? {})) activate(key, bookmark)
+  }
+  const releaseAll = () => {
+    for (const key of [...active.keys()]) release(key)
+  }
+  return { activate, activateAll, release, releaseAll, count: () => active.size }
+}
+
 // Missing or partial fields fall back to defaults so older config files keep working.
 export function normalizeConfig(input: unknown): AppConfig {
   const source = (typeof input === 'object' && input !== null ? input : {}) as Partial<AppConfig>
   const strings = (value: unknown) => (Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [])
+  const bookmarks = normalizeBookmarks(source.bookmarks)
   return {
     sources: strings(source.sources),
     hidden: strings(source.hidden),
@@ -148,6 +203,7 @@ export function normalizeConfig(input: unknown): AppConfig {
       : [],
     settings: normalizeSettings(source.settings),
     lastCloneDirectory: typeof source.lastCloneDirectory === 'string' ? source.lastCloneDirectory : null,
+    ...(bookmarks ? { bookmarks } : {}),
     window: normalizeWindow(source.window),
   }
 }

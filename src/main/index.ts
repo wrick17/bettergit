@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, sc
 import path from 'node:path'
 import { mkdirSync, statSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
-import { loadConfig, normalizeConfig, saveConfig, saveConfigSync, type AppConfig, type WindowState } from './config'
+import { createBookmarkAccess, loadConfig, normalizeConfig, pruneBookmarks, saveConfig, saveConfigSync, type AppConfig, type WindowState } from './config'
 import { openFileInApp, openRepoInApp, readWorkingFile, resolveFileTarget, writeWorkingFile } from './editor'
 import { customApp, installedApps, isAppBundle, mergeApps, resolveApp } from './apps'
 import { flattenRepos, isRepo, repoNode, scanFolder, type TreeNode } from './scan'
@@ -50,6 +50,10 @@ app.on('second-instance', () => {
 
 const configFile = () => path.join(app.getPath('userData'), 'config.json')
 let config: AppConfig
+const bookmarkAccess = typeof createBookmarkAccess === 'function'
+  ? createBookmarkAccess((bookmark) => (app as { startAccessingSecurityScopedResource?: (data: string) => unknown }).startAccessingSecurityScopedResource?.(bookmark))
+  : { activate: () => false, activateAll: () => {}, release: () => {}, releaseAll: () => {}, count: () => 0 }
+const pendingFolderBookmarks = new Map<string, string>()
 let fetcher: BackgroundFetcher | null = null
 let mainWindow: BrowserWindow | null = null
 const updater = createUpdater((state) => sendToRenderer('update:state', state))
@@ -122,10 +126,16 @@ async function persist(next: AppConfig) {
   await applyRuntime()
 }
 
-async function addSource(target: string): Promise<AppConfig> {
+async function addSource(target: string, bookmark?: string): Promise<AppConfig> {
   const resolved = path.resolve(target)
-  if (config.sources.includes(resolved)) return config
-  await persist({ ...config, sources: [...config.sources, resolved] })
+  const nextSources = config.sources.includes(resolved) ? config.sources : [...config.sources, resolved]
+  let nextBookmarks = config.bookmarks
+  if (bookmark) {
+    bookmarkAccess.activate(resolved, bookmark)
+    nextBookmarks = { ...(config.bookmarks ?? {}), [resolved]: bookmark }
+  }
+  if (nextSources === config.sources && nextBookmarks === config.bookmarks) return config
+  await persist({ ...config, sources: nextSources, ...(nextBookmarks ? { bookmarks: nextBookmarks } : {}) })
   return config
 }
 
@@ -241,7 +251,9 @@ function registerIpc() {
       : config.settings.customApps
     // Appearance merges too, so a one-field patch keeps the other saved fields. normalizeConfig validates each field.
     const appearance = { ...config.settings.appearance, ...(patch.settings?.appearance ?? {}) }
-    await persist(normalizeConfig({ ...config, ...patch, settings: { ...config.settings, ...(patch.settings ?? {}), customApps, appearance } }))
+    // Security-scoped bookmarks are issued only by native open dialogs in main, never accepted from the renderer.
+    const { bookmarks: _ignoredBookmarks, ...safePatch } = patch
+    await persist(normalizeConfig({ ...config, ...safePatch, bookmarks: config.bookmarks, settings: { ...config.settings, ...(patch.settings ?? {}), customApps, appearance } }))
     return config
   })
   ipcMain.handle('sources:tree', async () => {
@@ -254,14 +266,24 @@ function registerIpc() {
   ipcMain.handle('repo:refresh', (_event, repoPath: string) => dirty.recount(assertKnownRepo(repoPath)))
   ipcMain.handle('folder:pick', async (event) => {
     const window = BrowserWindow.fromWebContents(event.sender)
-    const picked = await dialog.showOpenDialog(window!, { properties: ['openDirectory', 'createDirectory'] })
-    return picked.canceled ? null : picked.filePaths[0]
+    const picked = await dialog.showOpenDialog(window!, { properties: ['openDirectory', 'createDirectory'], securityScopedBookmarks: true })
+    if (picked.canceled || !picked.filePaths[0]) return null
+    const chosen = picked.filePaths[0]
+    const bookmark = picked.bookmarks?.[0]
+    if (bookmark) {
+      const resolved = path.resolve(chosen)
+      bookmarkAccess.activate(resolved, bookmark)
+      pendingFolderBookmarks.set(resolved, bookmark)
+    }
+    return chosen
   })
   ipcMain.handle('fetch:now', () => fetcher?.runOnce() ?? null)
   ipcMain.handle('sources:pick', async (event) => {
     const window = BrowserWindow.fromWebContents(event.sender)
-    const picked = await dialog.showOpenDialog(window!, { properties: ['openDirectory', 'multiSelections'] })
-    for (const folder of picked.canceled ? [] : picked.filePaths) await addSource(folder)
+    const picked = await dialog.showOpenDialog(window!, { properties: ['openDirectory', 'multiSelections'], securityScopedBookmarks: true })
+    if (!picked.canceled) {
+      for (let i = 0; i < picked.filePaths.length; i++) await addSource(picked.filePaths[i], picked.bookmarks?.[i])
+    }
     return config
   })
   ipcMain.handle('sources:add', async (_event, paths: string[]) => {
@@ -270,7 +292,13 @@ function registerIpc() {
   })
   ipcMain.handle('sources:remove', async (_event, sourcePath: string) => {
     // Removing from the sidebar never touches files on disk.
-    await persist({ ...config, sources: config.sources.filter((source) => source !== sourcePath) })
+    const nextSources = config.sources.filter((source) => source !== sourcePath)
+    const nextBookmarks = pruneBookmarks(config.bookmarks, nextSources, config.lastCloneDirectory)
+    for (const oldKey of Object.keys(config.bookmarks ?? {})) {
+      if (!nextBookmarks?.[oldKey]) bookmarkAccess.release(oldKey)
+    }
+    const { bookmarks: _dropped, ...rest } = config
+    await persist({ ...rest, sources: nextSources, ...(nextBookmarks ? { bookmarks: nextBookmarks } : {}) })
     return config
   })
   ipcMain.handle('repo:status', async (_event, repoPath: string) => readStatus(assertKnownRepo(repoPath)))
@@ -521,9 +549,19 @@ function registerIpc() {
   })
   ipcMain.handle('clone', (_event, url: string, parent: string) => withCloneActivity(async () => {
     const destination = path.join(parent, path.basename(url.replace(/\.git$/, '')))
+    const resolvedParent = path.resolve(parent)
+    const parentBookmark = pendingFolderBookmarks.get(resolvedParent)
     await ops.clone(url, destination)
     await addSource(destination)
-    await persist({ ...config, lastCloneDirectory: parent })
+    const nextBookmarks = parentBookmark
+      ? { ...(config.bookmarks ?? {}), [resolvedParent]: parentBookmark }
+      : config.bookmarks
+    const { bookmarks: _dropped, ...rest } = config
+    await persist({
+      ...rest,
+      lastCloneDirectory: parent,
+      ...(nextBookmarks ? { bookmarks: pruneBookmarks(nextBookmarks, config.sources, parent) } : {}),
+    })
     return destination
   }))
 }
@@ -616,6 +654,7 @@ app.whenReady().then(async () => {
     console.error('Could not open the command log:', error)
   }
   config = await loadConfig(configFile())
+  bookmarkAccess.activateAll(config.bookmarks)
   nativeTheme.themeSource = config.settings.theme
   // The renderer waits for the icon theme before its first frame, so its files start loading now, alongside the window.
   if (config.settings.appearance?.iconTheme) loadTheme('icons', config.settings.appearance.iconTheme)?.catch(() => {})
@@ -631,8 +670,13 @@ app.whenReady().then(async () => {
   })
 })
 
+app.on('will-quit', () => {
+  bookmarkAccess.releaseAll()
+})
+
 app.on('window-all-closed', () => {
   void watcher.stop()
   fetcher?.stop()
+  bookmarkAccess.releaseAll()
   app.quit()
 })
