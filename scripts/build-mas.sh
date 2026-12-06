@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Builds a Mac App Store (mas) or local sandbox test (mas-dev) arm64 package.
-# Usage: scripts/build-mas.sh [dev|store]
+# Usage: scripts/build-mas.sh [dev|store] [expected-version]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 mode="${1:-store}"
+expected_version="${2:-}"
 signing_dir="${SIGNING_DIR:-$HOME/.bettergit-signing}"
 
 case "$mode" in
@@ -30,6 +31,10 @@ if [[ ! -f "$profile" ]]; then
 fi
 
 version="$(bun -p 'require("./package.json").version')"
+if [[ -n "$expected_version" && "$expected_version" != "$version" ]]; then
+  echo "error: expected version '$expected_version' but package.json has '$version'. Bump package.json and commit before tagging." >&2
+  exit 1
+fi
 scripts/fetch-mas-git.sh
 scripts/build-mas-icons.sh
 rm -rf dist
