@@ -82,7 +82,7 @@ bun run dev
 - Only unstaged files are editable. Formatted Markdown is read-only.
 - History search matches commit messages only. **Load more** is manual.
 - VS Code is the only external editor.
-- No license file yet.
+- Licensed under the [Apache License 2.0](LICENSE).
 
 ## Contributing
 

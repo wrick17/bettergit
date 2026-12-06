@@ -36,9 +36,8 @@ fi
 
 [[ -s "$password_file" ]] || printf '%s' "$(openssl rand -base64 24)" > "$password_file"
 # macOS `security import` only reads PKCS#12 files that use 3DES and a SHA-1 MAC.
-# OpenSSL 3 defaults to AES and SHA-256; LibreSSL already uses 3DES and SHA-1.
-legacy=(-keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES)
-[[ "$(openssl version)" == OpenSSL\ 3* ]] && legacy+=(-macalg sha1)
+# OpenSSL 3+ defaults to AES and SHA-256; LibreSSL also accepts these flags.
+legacy=(-keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1)
 openssl pkcs12 -export "${legacy[@]}" -name "BetterGit Developer ID" \
   -inkey "$key" -in "$pem" -certfile "$ca" -out "$p12" -passout "file:$password_file"
 chmod 600 "$pem" "$ca" "$p12" "$password_file"

@@ -425,6 +425,9 @@ test('native menu shortcuts do not collide after Electron role defaults and modi
   })
   const flatten = (items: Item[]): Item[] => items.flatMap(item => [item, ...flatten(item.submenu ?? [])])
   const items = flatten(module.buildMenu({ send: (action: string) => actions.push(action), setTheme() {}, currentTheme: () => 'system' }))
+  expect(items.some(item => item.label === 'Check for Updates…')).toBe(true)
+  const masItems = flatten(module.buildMenu({ send: () => {}, setTheme() {}, currentTheme: () => 'system', mas: true }))
+  expect(masItems.some(item => item.label === 'Check for Updates…')).toBe(false)
   const refresh = items.find(item => item.label === 'Refresh')!
   expect(refresh.accelerator).toBe('Cmd+R')
   refresh.click!()

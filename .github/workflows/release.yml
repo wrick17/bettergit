@@ -12,7 +12,24 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  macos:
+  verify:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+
+      # Fails before the long builds if CHANGELOG.md has no section for this version.
+      - run: scripts/release-notes.sh "${GITHUB_REF_NAME#v}" > /dev/null
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun test --timeout 60000
+
+  dmg:
+    needs: verify
     runs-on: macos-26
     timeout-minutes: 60
     steps:
@@ -22,12 +39,8 @@ jobs:
         with:
           bun-version: 1.4.3
 
-      # Fails before the long build if CHANGELOG.md has no section for this version.
       - run: scripts/release-notes.sh "${GITHUB_REF_NAME#v}" > "$RUNNER_TEMP/notes.md"
-
       - run: bun install --frozen-lockfile
-      - run: bun run typecheck
-      - run: bun test --timeout 60000
 
       - name: Write App Store Connect key
         env:
@@ -74,3 +87,101 @@ jobs:
             [ -e "$keychain" ] && security delete-keychain "$keychain"
           done
           rm -rf "$RUNNER_TEMP/AuthKey.p8" "$RUNNER_TEMP/app-builder"
+
+  app_store:
+    needs: verify
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+
+      - name: Check Mac App Store signing secrets
+        id: mas_check
+        env:
+          MAS_CSC_LINK: ${{ secrets.MAS_CSC_LINK }}
+          MAS_CSC_KEY_PASSWORD: ${{ secrets.MAS_CSC_KEY_PASSWORD }}
+          MAS_INSTALLER_LINK: ${{ secrets.MAS_INSTALLER_LINK }}
+          MAS_INSTALLER_KEY_PASSWORD: ${{ secrets.MAS_INSTALLER_KEY_PASSWORD }}
+          MAS_PROVISIONING_PROFILE: ${{ secrets.MAS_PROVISIONING_PROFILE }}
+          MAS_APPLE_API_KEY_P8: ${{ secrets.MAS_APPLE_API_KEY_P8 || secrets.APPLE_API_KEY_P8 }}
+          MAS_APPLE_API_KEY_ID: ${{ secrets.MAS_APPLE_API_KEY_ID || secrets.APPLE_API_KEY_ID }}
+          MAS_APPLE_API_ISSUER: ${{ secrets.MAS_APPLE_API_ISSUER || secrets.APPLE_API_ISSUER }}
+        run: |
+          mas_only=(MAS_CSC_LINK MAS_CSC_KEY_PASSWORD MAS_INSTALLER_LINK MAS_INSTALLER_KEY_PASSWORD MAS_PROVISIONING_PROFILE)
+          all_vars=("${mas_only[@]}" MAS_APPLE_API_KEY_P8 MAS_APPLE_API_KEY_ID MAS_APPLE_API_ISSUER)
+          mas_set=0
+          missing=()
+          for name in "${mas_only[@]}"; do
+            if [ -n "${!name:-}" ]; then mas_set=$((mas_set + 1)); fi
+          done
+          if [ "$mas_set" -eq 0 ]; then
+            echo "Skipping Mac App Store release: no MAS signing secrets configured."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          for name in "${all_vars[@]}"; do
+            if [ -z "${!name:-}" ]; then missing+=("$name"); fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "error: partial Mac App Store signing config. Missing secrets: ${missing[*]}" >&2
+            exit 1
+          fi
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+
+      - if: steps.mas_check.outputs.enabled == 'true'
+        run: bun install --frozen-lockfile
+
+      - name: Prepare Mac App Store signing material
+        if: steps.mas_check.outputs.enabled == 'true'
+        env:
+          MAS_PROVISIONING_PROFILE: ${{ secrets.MAS_PROVISIONING_PROFILE }}
+          MAS_APPLE_API_KEY_P8: ${{ secrets.MAS_APPLE_API_KEY_P8 || secrets.APPLE_API_KEY_P8 }}
+          MAS_APPLE_API_KEY_ID: ${{ secrets.MAS_APPLE_API_KEY_ID || secrets.APPLE_API_KEY_ID }}
+        run: |
+          profile="$RUNNER_TEMP/BetterGit_Mac_App_Store.provisionprofile"
+          (umask 077; printf '%s' "$MAS_PROVISIONING_PROFILE" | base64 --decode > "$profile")
+          echo "MAS_PROVISIONING_PROFILE=$profile" >> "$GITHUB_ENV"
+
+          keys_dir="$HOME/.appstoreconnect/private_keys"
+          mkdir -p "$keys_dir"
+          chmod 700 "$keys_dir"
+          (umask 077; printf '%s\n' "$MAS_APPLE_API_KEY_P8" > "$keys_dir/AuthKey_${MAS_APPLE_API_KEY_ID}.p8")
+
+          mkdir -p "$RUNNER_TEMP/app-builder"
+          echo "APP_BUILDER_TMP_DIR=$RUNNER_TEMP/app-builder" >> "$GITHUB_ENV"
+
+      - name: Build & sign App Store package
+        if: steps.mas_check.outputs.enabled == 'true'
+        env:
+          CSC_LINK: ${{ secrets.MAS_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAS_CSC_KEY_PASSWORD }}
+          CSC_INSTALLER_LINK: ${{ secrets.MAS_INSTALLER_LINK }}
+          CSC_INSTALLER_KEY_PASSWORD: ${{ secrets.MAS_INSTALLER_KEY_PASSWORD }}
+        run: scripts/build-mas.sh store "${GITHUB_REF_NAME#v}"
+
+      - name: Upload to App Store Connect
+        if: steps.mas_check.outputs.enabled == 'true'
+        env:
+          MAS_APPLE_API_KEY_ID: ${{ secrets.MAS_APPLE_API_KEY_ID || secrets.APPLE_API_KEY_ID }}
+          MAS_APPLE_API_ISSUER: ${{ secrets.MAS_APPLE_API_ISSUER || secrets.APPLE_API_ISSUER }}
+        run: |
+          pkg="dist/mas-arm64/BetterGit-${GITHUB_REF_NAME#v}-arm64.pkg"
+          xcrun altool --upload-app -f "$pkg" -t macos \
+            --apiKey "$MAS_APPLE_API_KEY_ID" --apiIssuer "$MAS_APPLE_API_ISSUER"
+
+      - name: Remove key material
+        if: always()
+        env:
+          MAS_APPLE_API_KEY_ID: ${{ secrets.MAS_APPLE_API_KEY_ID || secrets.APPLE_API_KEY_ID }}
+        run: |
+          for keychain in "$RUNNER_TEMP"/app-builder/*.keychain; do
+            [ -e "$keychain" ] && security delete-keychain "$keychain"
+          done
+          rm -rf "$RUNNER_TEMP/BetterGit_Mac_App_Store.provisionprofile" "$RUNNER_TEMP/app-builder"
+          if [ -n "${MAS_APPLE_API_KEY_ID:-}" ]; then
+            rm -f "$HOME/.appstoreconnect/private_keys/AuthKey_${MAS_APPLE_API_KEY_ID}.p8"
+          fi

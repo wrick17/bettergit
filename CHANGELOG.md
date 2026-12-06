@@ -2,6 +2,16 @@
 
 Each release publishes its section below as the GitHub Release notes. Add the section before you push the `v<version>` tag.
 
+## [0.2.0] - 2026-12-06
+
+### New
+- Mac App Store sandbox support with persistent security-scoped bookmarks for added repository folders and cloned destinations.
+- Bundled relocatable Git runtime for Mac App Store builds, plus optional Settings → General **Sandbox access** controls to grant access to `~/.ssh` and `~/.gitconfig`.
+- Apache License 2.0 (`LICENSE`) and privacy policy (`PRIVACY.md`).
+
+### Changed
+- Updated the macOS application bundle identifier to `com.oglinx.bettergit` and disabled the GitHub self-updater in Mac App Store builds.
+
 ## [0.1.32] - 2026-12-03
 
 ### Fixed

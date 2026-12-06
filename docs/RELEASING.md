@@ -127,3 +127,27 @@ The DMG lands in `dist/`.
 - **`security import` reports "MAC verification failed".** Another tool made the `.p12` with OpenSSL 3 defaults. Rebuild it with `scripts/signing-p12.sh`, which uses the 3DES and SHA-1 format macOS accepts.
 - **Notarization status is `Invalid`.** `release-mac.sh` prints the notary log. It usually names an unsigned binary or a missing hardened runtime flag.
 - **The DMG needs a rebuild for the same tag.** Re-run the workflow. It replaces the DMG on the existing release.
+
+## Mac App Store releases (automated)
+
+When a `v*` tag is pushed, `.github/workflows/release.yml` also runs an `app_store` job after `verify` passes. If none of the `MAS_*` secrets are set, the job skips cleanly; if all 8 secrets below are set, CI compiles the sandboxed `git` runtime, compiles `Assets.car`, builds and signs `BetterGit-<version>-arm64.pkg`, and uploads it to App Store Connect via `xcrun altool --upload-app`.
+
+| Secret | Value |
+|---|---|
+| `MAS_CSC_LINK` | Base64 of the **Apple Distribution** `.p12` |
+| `MAS_CSC_KEY_PASSWORD` | Password used when exporting `MAS_CSC_LINK` |
+| `MAS_INSTALLER_LINK` | Base64 of the **3rd Party Mac Developer Installer** `.p12` |
+| `MAS_INSTALLER_KEY_PASSWORD` | Password used when exporting `MAS_INSTALLER_LINK` |
+| `MAS_PROVISIONING_PROFILE` | Base64 of the **Mac App Store Connect** `.provisionprofile` |
+| `MAS_APPLE_API_KEY_P8` | Contents of `AuthKey_<KEYID>.p8` (falls back to `APPLE_API_KEY_P8`) |
+| `MAS_APPLE_API_KEY_ID` | App Store Connect API Key ID (falls back to `APPLE_API_KEY_ID`) |
+| `MAS_APPLE_API_ISSUER` | App Store Connect Issuer ID (falls back to `APPLE_API_ISSUER`) |
+
+Note: App Store Connect rejects duplicate `CFBundleVersion` uploads, so bump `package.json` `"version"` and add a `## [<version>] - <date>` section to `CHANGELOG.md` before every `v<version>` tag.
+
+To build locally:
+
+```sh
+bun run mas:dev   # local sandboxed build using BetterGit_Mac_Dev.provisionprofile
+bun run mas       # App Store .pkg using BetterGit_Mac_App_Store.provisionprofile
+```

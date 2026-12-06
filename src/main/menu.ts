@@ -25,6 +25,7 @@ interface MenuHandlers {
   currentTheme: () => ThemeMode
   checkForUpdates: () => void
   showCommandLog: () => void
+  mas?: boolean
 }
 
 export function buildMenu(handlers: MenuHandlers): Menu {
@@ -41,7 +42,7 @@ export function buildMenu(handlers: MenuHandlers): Menu {
       label: app.name,
       submenu: [
         { role: 'about' },
-        { label: 'Check for Updates…', click: handlers.checkForUpdates },
+        ...(handlers.mas ? [] : [{ label: 'Check for Updates…', click: handlers.checkForUpdates }]),
         { label: 'Settings…', accelerator: 'Cmd+,', click: () => handlers.send('open-settings') },
         { type: 'separator' },
         { role: 'services' },
