@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
-import type { AppConfig, ConfigPatch, Settings, ThemeMode } from '../../main/config'
+import type { AppConfig, ConfigPatch, SandboxAccessKind, Settings, ThemeMode } from '../../main/config'
 import type { AppKind, Appearance, InstalledApp } from '../../shared/editors'
 import type { InstalledExtension, ThemeChoice } from '../../shared/themes'
 import { cachedAppIcon, cachedApps, fetchApps, loadAppIcon, storeApps } from './app-icons'
@@ -527,6 +527,18 @@ export function SettingsDialog({ config, onUpdate, onClose }: {
     const { lightTheme, darkTheme, iconTheme } = appearanceRef.current
     writeAppearance({ lightTheme, darkTheme, iconTheme })
   }
+  const [sandboxBusy, setSandboxBusy] = useState<SandboxAccessKind | null>(null)
+  const updateSandbox = async (kind: SandboxAccessKind, clear = false) => {
+    setSandboxBusy(kind)
+    try {
+      await (clear ? api.clearSandboxAccess(kind) : api.pickSandboxAccess(kind))
+      onUpdate({})
+    } catch (failure: unknown) {
+      notifyFailure(clear ? `Revoking ${kind} access` : `Granting ${kind} access`, failure)
+    } finally {
+      setSandboxBusy(null)
+    }
+  }
   const title = SECTIONS.find((entry) => entry.id === section)!.label
 
   // Installed extensions, for the theme pickers and installation in the Themes section.
@@ -626,6 +638,33 @@ export function SettingsDialog({ config, onUpdate, onClose }: {
               </Row>
             </div>
           </section>
+          {api.mas && (
+            <section className="settings-section">
+              <h4>Sandbox access</h4>
+              <div className="settings-group">
+                <Row label="SSH folder (~/.ssh)" help={config.sandboxAccess?.ssh?.path ?? 'Optional when using ssh-agent. Needed for SSH config, known_hosts, or keys on disk.'}>
+                  <span className="settings-actions">
+                    <button type="button" disabled={sandboxBusy === 'ssh'} onClick={() => void updateSandbox('ssh')}>
+                      {config.sandboxAccess?.ssh ? 'Change…' : 'Grant Access…'}
+                    </button>
+                    {config.sandboxAccess?.ssh && (
+                      <button type="button" className="ghost" disabled={sandboxBusy === 'ssh'} onClick={() => void updateSandbox('ssh', true)}>Revoke</button>
+                    )}
+                  </span>
+                </Row>
+                <Row label="Global Git config (~/.gitconfig)" help={config.sandboxAccess?.gitconfig?.path ?? 'Optional. Lets BetterGit read your existing global ~/.gitconfig inside the App Sandbox.'}>
+                  <span className="settings-actions">
+                    <button type="button" disabled={sandboxBusy === 'gitconfig'} onClick={() => void updateSandbox('gitconfig')}>
+                      {config.sandboxAccess?.gitconfig ? 'Change…' : 'Grant Access…'}
+                    </button>
+                    {config.sandboxAccess?.gitconfig && (
+                      <button type="button" className="ghost" disabled={sandboxBusy === 'gitconfig'} onClick={() => void updateSandbox('gitconfig', true)}>Revoke</button>
+                    )}
+                  </span>
+                </Row>
+              </div>
+            </section>
+          )}
           </>
         )}
         {section === 'appearance' && (
