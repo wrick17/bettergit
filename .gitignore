@@ -16,3 +16,4 @@ build/mas-git/
 *.certSigningRequest
 *.provisionprofile
 *.mobileprovision
+*.env
