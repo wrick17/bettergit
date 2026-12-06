@@ -9,7 +9,20 @@ const fetch = net.fetch as typeof globalThis.fetch
 
 // Checks at launch and once a day in the packaged app, and when the user picks Check for Updates. It downloads only when
 // the user clicks Update and restarts only when they click Restart, never while a Git write runs or edits are unsaved.
-export function createUpdater(send: (state: UpdateState) => void) {
+// Mac App Store builds receive updates through the Store itself, so self-update is disabled there.
+export function createUpdater(send: (state: UpdateState) => void, mas = typeof process !== 'undefined' && Boolean((process as { mas?: boolean }).mas)) {
+  if (mas) {
+    const idle: UpdateState = { kind: 'idle' }
+    return {
+      state: () => idle,
+      check: async () => {},
+      update: async () => {},
+      install: () => 'Updates are managed by the Mac App Store.',
+      openPage: async () => {},
+      watch: () => {},
+      start: () => {},
+    }
+  }
   // The update replaces the running app where it is installed, and the restart opens that same path.
   const { bundle, blocked } = installTarget(app.getPath('exe'), app.isPackaged)
   let state: UpdateState = { kind: 'idle' }

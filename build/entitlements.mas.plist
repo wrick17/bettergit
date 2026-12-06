@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+  <dict>
+    <!-- Required for all Mac App Store applications. -->
+    <key>com.apple.security.app-sandbox</key>
+    <true/>
+    <!-- V8 needs MAP_JIT inside Electron's main and renderer processes. -->
+    <key>com.apple.security.cs.allow-jit</key>
+    <true/>
+    <!-- Needed for Open VSX themes, Git remotes, and author avatars. -->
+    <key>com.apple.security.network.client</key>
+    <true/>
+    <!-- User-chosen repository folders and saved patch/VSIX dialogs. -->
+    <key>com.apple.security.files.user-selected.read-write</key>
+    <true/>
+    <key>com.apple.security.files.bookmarks.app-scope</key>
+    <true/>
+  </dict>
+</plist>

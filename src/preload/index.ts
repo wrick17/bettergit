@@ -19,6 +19,7 @@ const invoke = (channel: string, ...args: unknown[]) => ipcRenderer.invoke(chann
 const api = {
   // Packaged means an installed release; anything else, even a production build run unpackaged, is a dev build.
   packaged: process.argv.includes('--bettergit-packaged'),
+  mas: Boolean((process as { mas?: boolean }).mas),
   getConfig: () => invoke('config:get'),
   updateConfig: (patch: unknown) => invoke('config:update', patch),
   getTree: () => invoke('sources:tree'),

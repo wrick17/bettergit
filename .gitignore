@@ -12,3 +12,5 @@ dist/
 *.csr
 *.cer
 *.certSigningRequest
+*.provisionprofile
+*.mobileprovision

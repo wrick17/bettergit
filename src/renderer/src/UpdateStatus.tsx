@@ -20,6 +20,7 @@ export function UpdateStatus() {
   const [notice, setNotice] = useState<string | null>(null)
 
   useEffect(() => {
+    if (api.mas) return
     const off = api.onEvent('update:state', (payload) => { setState(payload as UpdateState); setNotice(null) })
     void api.updateState().then(setState)
     return off
@@ -39,7 +40,7 @@ export function UpdateStatus() {
     return () => window.removeEventListener('beforeunload', guard)
   }, [])
 
-  if (state.kind === 'idle' || state === dismissed) return null
+  if (api.mas || state.kind === 'idle' || state === dismissed) return null
   const restart = async () => {
     if (unsaved()) return setNotice(UNSAVED)
     restarting = true

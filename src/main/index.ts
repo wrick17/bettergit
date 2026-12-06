@@ -103,6 +103,7 @@ function installMenu() {
       sendToRenderer('app:error', { action: 'Changing the appearance', reason: failure instanceof Error ? failure.message : String(failure) })),
     currentTheme: () => config.settings.theme,
     checkForUpdates: () => void updater.check(true),
+    mas: Boolean((process as { mas?: boolean }).mas),
     // Opens in the Mac's default viewer for .log files, Console, which follows new lines while commands run.
     showCommandLog: () => {
       const file = commandLogPath()

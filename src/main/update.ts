@@ -11,7 +11,7 @@ import { promisify } from 'node:util'
 const REPO = 'wrick17/bettergit'
 const LATEST = `https://api.github.com/repos/${REPO}/releases/latest`
 export const RELEASES_PAGE = `https://github.com/${REPO}/releases/latest`
-const APP_ID = 'com.wrick17.bettergit'
+const APP_ID = 'com.oglinx.bettergit'
 const APP_NAME = 'BetterGit.app'
 const MAX_DMG = 1024 * 1024 * 1024
 const STABLE = /^(\d+)\.(\d+)\.(\d+)$/

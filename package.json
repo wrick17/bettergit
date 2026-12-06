@@ -9,6 +9,8 @@
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "dist": "electron-vite build && electron-builder --mac dmg --arm64 --publish never",
+    "mas": "scripts/build-mas.sh store",
+    "mas:dev": "scripts/build-mas.sh dev",
     "release:mac": "scripts/release-mac.sh",
     "start": "electron-vite preview",
     "test": "bun test",
@@ -45,7 +47,7 @@
     "@parcel/watcher"
   ],
   "build": {
-    "appId": "com.wrick17.bettergit",
+    "appId": "com.oglinx.bettergit",
     "files": [
       "out/**/*"
     ],
@@ -66,7 +68,24 @@
       "icon": "build/icon.icns",
       "hardenedRuntime": true,
       "entitlements": "build/entitlements.mac.plist",
-      "entitlementsInherit": "build/entitlements.mac.plist"
+      "entitlementsInherit": "build/entitlements.mac.plist",
+      "extendInfo": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "mas": {
+      "category": "public.app-category.developer-tools",
+      "target": [
+        {
+          "target": "mas",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "hardenedRuntime": false,
+      "entitlements": "build/entitlements.mas.plist",
+      "entitlementsInherit": "build/entitlements.mas.inherit.plist"
     },
     "dmg": {
       "sign": true,

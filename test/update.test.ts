@@ -255,7 +255,7 @@ function dmgFixture(version: string, tamper = false) {
   writeFileSync(path.join(app, 'Contents/Info.plist'), `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>com.wrick17.bettergit</string>
+<key>CFBundleIdentifier</key><string>com.oglinx.bettergit</string>
 <key>CFBundleShortVersionString</key><string>${version}</string>
 <key>CFBundleExecutable</key><string>BetterGit</string>
 <key>CFBundlePackageType</key><string>APPL</string>
@@ -291,3 +291,38 @@ test.if(process.platform === 'darwin' && process.arch === 'arm64')('stages only 
   expect(mounted()).not.toContain(root)
   for (const fixture of [good, tampered]) expect(readdirSync(fixture.dir).filter((name) => name.startsWith('mount-'))).toEqual([])
 }, 120_000)
+
+test('Mac App Store builds disable the self-updater', async () => {
+  let checks = 0
+  const events: unknown[] = []
+  const compiled = await Bun.build({ entrypoints: [path.join(import.meta.dir, '../src/main/updater.ts')], target: 'node', format: 'cjs', external: ['*'] })
+  expect(compiled.success).toBe(true)
+  const module = { exports: {} as any }
+  const app = Object.assign(new EventEmitter(), { getPath: () => root, getVersion: () => '0.1.32', isPackaged: true })
+  const imports: Record<string, unknown> = {
+    electron: { app, net: { fetch: () => {} }, shell: { openExternal: () => { checks++ } } },
+    'node:path': path, 'node:fs': { mkdtempSync: () => fresh('mas-temp'), rmSync: () => {} },
+    './repo-lock': {},
+    './update': {
+      installTarget: () => ({ bundle: path.join(root, 'BetterGit.app'), blocked: null }),
+      latestRelease: () => { checks++; return Promise.resolve(null) },
+      download: async () => {},
+      workFolder: () => fresh('mas-stage'), teamOf: async () => null, stage: async () => {},
+    },
+  }
+  runInNewContext(await compiled.outputs[0].text(), {
+    module,
+    exports: module.exports,
+    require: (id: string) => imports[id],
+    process: { ...process, mas: true },
+  })
+  const updater = module.exports.createUpdater((state: unknown) => events.push(state))
+  updater.start()
+  await updater.check(true)
+  await updater.update()
+  await updater.openPage()
+  expect(checks).toBe(0)
+  expect(events).toEqual([])
+  expect(updater.state()).toEqual({ kind: 'idle' })
+  expect(updater.install()).toContain('Mac App Store')
+})
