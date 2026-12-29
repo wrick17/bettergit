@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import { EDITORS, isEditorId, type EditorId, type InstalledApp } from '../shared/editors'
+import { git } from './git/exec'
 
 const run = promisify(execFile)
 
@@ -121,8 +122,11 @@ export async function resolveOpenTarget(repo: string, relPath: string): Promise<
   if (info.isFile()) return target
   if (info.isDirectory()) {
     try {
-      await fs.lstat(path.join(target, '.git'))
-      return target
+      const indexed = await git(repo, ['--literal-pathspecs', 'ls-files', '--stage', '-z', '--', relPath], { optionalLocks: true })
+      if (indexed.startsWith('160000 ')) {
+        await fs.lstat(path.join(target, '.git'))
+        return target
+      }
     } catch {}
   }
   throw new Error(`Not a regular file: ${relPath}`)

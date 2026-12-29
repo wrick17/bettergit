@@ -755,7 +755,7 @@ export function ChangesView({ repo, status, revision, listOpen, detailOpen: deta
     const stage = async () => { if (await confirmDropEdits(repo, [path])) void togglePath(path, true) }
     const discardFile = async () => {
       const prompt = change.submodule
-        ? `Discard the unstaged changes to submodule ${path}?\n\nThe submodule will be reset to its indexed commit with --force. This cannot be undone.`
+        ? `Discard the unstaged changes to submodule ${path}?\n\nTracked files and the commit pointer will be reset with --force. Untracked files inside the submodule are left alone. This cannot be undone.`
         : `Discard the unstaged changes to ${path}?\n\nThe file goes back to its staged version, or to the last commit when nothing is staged. This cannot be undone.`
       if (await confirmOverBlur(prompt)) void discardPath(path)
     }

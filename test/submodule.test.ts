@@ -84,15 +84,28 @@ test('discardPaths resets moved, dirty, and deleted submodules alongside regular
   expect((await readStatus(main)).changes).toEqual([])
 })
 
-test('resolveOpenTarget allows existing submodule folders and rejects plain dirs and deleted submodules', async () => {
+test('resolveOpenTarget allows tracked submodule folders and rejects plain dirs, untracked nested repos, and deleted submodules', async () => {
   const { main, subPath } = makeSubmoduleRepo('open-target')
   expect(await resolveOpenTarget(main, 'mysub')).toBe(subPath)
 
   mkdirSync(path.join(main, 'plain-dir'), { recursive: true })
   await expect(resolveOpenTarget(main, 'plain-dir')).rejects.toThrow('Not a regular file')
 
+  const nested = path.join(main, 'untracked-repo')
+  mkdirSync(nested, { recursive: true })
+  git(nested, 'init', '-q')
+  await expect(resolveOpenTarget(main, 'untracked-repo')).rejects.toThrow('Not a regular file')
+
   rmSync(subPath, { recursive: true, force: true })
   await expect(resolveOpenTarget(main, 'mysub')).rejects.toThrow('Not in the working copy')
+})
+
+test('discardPaths reports untracked files left inside a submodule without deleting them', async () => {
+  const { main, subPath } = makeSubmoduleRepo('untracked-inside')
+  const untracked = path.join(subPath, 'keep-me.txt')
+  writeFileSync(untracked, 'do not delete\n')
+  await expect(discardPaths(main, ['mysub'])).rejects.toThrow('untracked files')
+  expect(readFileSync(untracked, 'utf8')).toBe('do not delete\n')
 })
 
 test('discardPaths reports a clear error for a gitlink missing from .gitmodules', async () => {
