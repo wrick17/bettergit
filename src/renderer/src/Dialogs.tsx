@@ -9,7 +9,7 @@ import { confirmOverBlur } from './confirm'
 import { failureReason } from './repo-busy'
 import { notifyFailure } from './notifications'
 import { ExtensionDetailsContent, ExtensionSettings, type ExtensionDetailRequest } from './ExtensionSettings'
-import { Icon, type IconName } from './Icons'
+import { Icon, IconButton, type IconName } from './Icons'
 import { forgetThemes, isThemeBroken, preloadThemes, themeFailure, useAppliedThemes, warmThemes } from './themes'
 
 const api = window.bettergit
@@ -418,15 +418,22 @@ function AppPicker({ kind, label, value, onChange }: {
   )
 }
 
-type SectionId = 'general' | 'appearance' | 'apps' | 'syntax' | 'themes'
+type SectionId = 'general' | 'appearance' | 'apps' | 'syntax' | 'themes' | 'about'
 const SECTIONS: { id: SectionId; label: string; icon: IconName }[] = [
   { id: 'general', label: 'General', icon: 'settings' },
   { id: 'appearance', label: 'Appearance', icon: 'palette' },
   { id: 'apps', label: 'Editor & Terminal', icon: 'terminal' },
   { id: 'syntax', label: 'Syntax', icon: 'code' },
   { id: 'themes', label: 'Themes', icon: 'extensions' },
+  { id: 'about', label: 'About', icon: 'brand' },
 ]
 const SECTION_KEY = 'bettergit.settingsSection'
+const REPO_URL = 'https://github.com/wrick17/bettergit'
+const ISSUES_URL = `${REPO_URL}/issues`
+const PRIVACY_URL = `${REPO_URL}/blob/master/PRIVACY.md`
+const LICENSE_URL = `${REPO_URL}/blob/master/LICENSE`
+const WEBSITE_URL = 'https://www.oglinx.com/'
+const CONTACT_EMAIL = 'hello@oglinx.com'
 
 function Row({ label, help, htmlFor, children }: { label: string; help?: string; htmlFor?: string; children: ReactNode }) {
   return (
@@ -510,6 +517,13 @@ export function SettingsDialog({ config, onUpdate, onClose }: {
     setSection(next)
   }
   const tabsRef = useRef<HTMLDivElement>(null)
+  const [emailCopied, setEmailCopied] = useState(false)
+  const copyEmail = () => {
+    void navigator.clipboard.writeText(CONTACT_EMAIL).then(() => {
+      setEmailCopied(true)
+      window.setTimeout(() => setEmailCopied(false), 1500)
+    }).catch(() => {})
+  }
 
   // Only this dialog writes appearance, so its own copy stays the truth while open: quick changes made before the config
   // round trip returns build on each other instead of on the stale prop.
@@ -766,6 +780,84 @@ export function SettingsDialog({ config, onUpdate, onClose }: {
               </div>
             </div>
           </section>
+        )}
+        {section === 'about' && (
+          <>
+            <section className="settings-section">
+              <h4>Application</h4>
+              <div className="settings-group">
+                <Row label="BetterGit" help="Open-source, local-first Git client for macOS.">
+                  <span className="about-value">
+                    {api.version ? `v${api.version}` : '—'}
+                    <span className="about-channel">
+                      {api.mas ? 'Mac App Store' : api.packaged ? 'Direct Release' : 'Dev'}
+                    </span>
+                  </span>
+                </Row>
+                <Row label="Bundle ID">
+                  <span className="about-value about-mono">com.oglinx.bettergit</span>
+                </Row>
+                <Row label="License">
+                  <button type="button" className="about-link" onClick={() => void api.openExternal(LICENSE_URL)}>
+                    Apache License 2.0
+                    <Icon name="externalLink" />
+                  </button>
+                </Row>
+              </div>
+            </section>
+            <section className="settings-section">
+              <h4>Developer</h4>
+              <div className="settings-group">
+                <Row label="Developer">
+                  <span className="about-value">Oglinx</span>
+                </Row>
+                <Row label="Website">
+                  <button type="button" className="about-link" onClick={() => void api.openExternal(WEBSITE_URL)}>
+                    www.oglinx.com
+                    <Icon name="externalLink" />
+                  </button>
+                </Row>
+                <Row label="Contact">
+                  <span className="about-value about-mono">
+                    {CONTACT_EMAIL}
+                    <IconButton
+                      icon={emailCopied ? 'done' : 'copy'}
+                      label={emailCopied ? 'Copied email address' : 'Copy email address'}
+                      onClick={copyEmail}
+                    />
+                  </span>
+                </Row>
+                <Row label="Source code">
+                  <button type="button" className="about-link" onClick={() => void api.openExternal(REPO_URL)}>
+                    github.com/wrick17/bettergit
+                    <Icon name="externalLink" />
+                  </button>
+                </Row>
+                <Row label="Support & issues">
+                  <button type="button" className="about-link" onClick={() => void api.openExternal(ISSUES_URL)}>
+                    Report an issue
+                    <Icon name="externalLink" />
+                  </button>
+                </Row>
+              </div>
+            </section>
+            <section className="settings-section">
+              <h4>Privacy</h4>
+              <div className="settings-group">
+                <div className="setting setting-stack">
+                  <span className="about-privacy">
+                    BetterGit collects no analytics, telemetry, or personal data. Repositories, diffs, commit drafts, and settings stay locally on your Mac. Mac App Store builds run in the App Sandbox using security-scoped bookmarks for folders you select. Network requests run only for Git remotes, commit author avatars (Gravatar/GitHub), Open VSX themes, and update checks.
+                  </span>
+                </div>
+                <Row label="Privacy policy" help="Full privacy details published for the App Store listing.">
+                  <button type="button" className="about-link" onClick={() => void api.openExternal(PRIVACY_URL)}>
+                    View Privacy Policy
+                    <Icon name="externalLink" />
+                  </button>
+                </Row>
+              </div>
+            </section>
+          </>
         )}
       </div>
     </Modal>

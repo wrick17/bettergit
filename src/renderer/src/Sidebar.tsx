@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import type { AppConfig } from '../../main/config'
 import type { FolderNode, RepoNode, TreeNode } from '../../main/scan'
 import type { RepoCounts } from '../../main/git/dirty'
+import type { UpdateState } from '../../main/update'
 import { Icon, IconButton, toggleLabel } from './Icons'
 import { FolderIcon } from './FileIcon'
 import { useScrollMemory } from './session'
@@ -36,6 +37,10 @@ interface SidebarProps {
   // Folded into a strip that shows `stripLabel`. A held fold opens the full sidebar in flow beside the content.
   fold: FoldHold<HTMLElement>
   stripLabel?: string
+  version?: string
+  isDev?: boolean
+  update?: UpdateState
+  onUpdateAction?: () => void
 }
 
 interface ContextState {
@@ -204,6 +209,14 @@ export function Sidebar(props: SidebarProps) {
         )}
       </div>
 
+      {(props.version || props.isDev || showUpdate(props.update)) && (
+        <div className="sidebar-foot">
+          {props.version && <span className="sidebar-version" title={`BetterGit v${props.version}`}>v{props.version}</span>}
+          {props.isDev && <span className="build-label" title="Development build, not packaged">Dev</span>}
+          {showUpdate(props.update) && <SidebarUpdateButton update={props.update} onAction={props.onUpdateAction} />}
+        </div>
+      )}
+
       {/* Portalled to the body: the sidebar's backdrop filter would otherwise clip and offset the fixed menu. */}
       {context && createPortal(
         <div ref={contextRef} className="popover context-menu" role="menu">
@@ -242,6 +255,61 @@ export function Sidebar(props: SidebarProps) {
         document.body,
       )}
     </aside>
+  )
+}
+
+function showUpdate(update?: UpdateState): update is Extract<UpdateState, { kind: 'available' | 'downloading' | 'ready' }> {
+  return update?.kind === 'available' || update?.kind === 'downloading' || update?.kind === 'ready'
+}
+
+// Compact reload/update indicator beside the sidebar version, showing release notes on hover/focus.
+function SidebarUpdateButton({ update, onAction }: {
+  update: Extract<UpdateState, { kind: 'available' | 'downloading' | 'ready' }>
+  onAction?: () => void
+}) {
+  const downloading = update.kind === 'downloading'
+  const percent = downloading ? Math.floor((update.received / update.total) * 100) : 0
+  const sourceLabel = update.kind === 'available' && update.source === 'appstore'
+    ? 'App Store'
+    : update.kind === 'ready'
+      ? 'Ready'
+      : downloading
+        ? `${percent}%`
+        : 'GitHub'
+  const actionHint = update.kind === 'ready'
+    ? 'Click to restart and install.'
+    : downloading
+      ? `Downloading BetterGit v${update.version}… ${percent}%`
+      : update.source === 'appstore'
+        ? 'Click to open the Mac App Store to update.'
+        : update.blocked
+          ? `${update.blocked} Click to open the release page.`
+          : 'Click to download this update.'
+  const label = update.kind === 'ready'
+    ? `Restart to update to BetterGit v${update.version}`
+    : downloading
+      ? `Downloading BetterGit v${update.version}`
+      : `Update available: BetterGit v${update.version}`
+  return (
+    <span className="sidebar-update">
+      <button
+        type="button"
+        className="icon-button sidebar-update-btn"
+        aria-label={label}
+        disabled={downloading}
+        onClick={onAction}
+      >
+        <Icon name={downloading ? 'loader' : 'refresh'} className={downloading ? 'action-spin' : undefined} />
+      </button>
+      <div className="sidebar-update-tip" role="tooltip">
+        <div className="sidebar-update-head">
+          <strong>v{update.version}</strong>
+          <span>{sourceLabel}</span>
+        </div>
+        {update.notes && <p>{update.notes}</p>}
+        <em>{actionHint}</em>
+      </div>
+    </span>
   )
 }
 

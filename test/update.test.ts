@@ -7,7 +7,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { cleanup } from './helpers'
-import { download, installTarget, isNewer, pickRelease, settleUpdates, stage, SWAP_SCRIPT, type Release } from '../src/main/update'
+import { download, formatReleaseNotes, installTarget, isNewer, pickAppStoreRelease, pickRelease, settleUpdates, stage, SWAP_SCRIPT, type Release } from '../src/main/update'
 
 const root = realpathSync.native(mkdtempSync(path.join(tmpdir(), 'bettergit-update-')))
 afterAll(() => {
@@ -325,4 +325,53 @@ test('Mac App Store builds disable the self-updater', async () => {
   expect(events).toEqual([])
   expect(updater.state()).toEqual({ kind: 'idle' })
   expect(updater.install()).toContain('Mac App Store')
+})
+
+test('extracts release notes from GitHub and Mac App Store replies for hover details', async () => {
+  const gh = pickRelease(reply('v0.2.2', [asset('BetterGit-0.2.2-arm64.dmg')], { body: '  ### New\r\n- Faster diffs  ' }), '0.2.1')
+  expect(gh?.notes).toBe('### New\n- Faster diffs')
+  expect(formatReleaseNotes('x'.repeat(600))?.length).toBe(500)
+
+  const mas = pickAppStoreRelease({
+    results: [{
+      bundleId: 'com.oglinx.bettergit',
+      version: '0.2.2',
+      releaseNotes: 'Bug fixes and improvements',
+      trackViewUrl: 'https://apps.apple.com/us/app/bettergit/id123456789?mt=12',
+    }],
+  }, '0.2.1')
+  expect(mas).toEqual({
+    version: '0.2.2',
+    notes: 'Bug fixes and improvements',
+    url: 'https://apps.apple.com/us/app/bettergit/id123456789?mt=12',
+  })
+  expect(pickAppStoreRelease({ results: [{ bundleId: 'com.other.app', version: '9.9.9' }] }, '0.2.1')).toBeNull()
+  expect(pickAppStoreRelease({ results: [{ bundleId: 'com.oglinx.bettergit', version: '0.2.1' }] }, '0.2.1')).toBeNull()
+
+  const events: unknown[] = []
+  const opened: string[] = []
+  const compiled = await Bun.build({ entrypoints: [path.join(import.meta.dir, '../src/main/updater.ts')], target: 'node', format: 'cjs', external: ['*'] })
+  expect(compiled.success).toBe(true)
+  const module = { exports: {} as any }
+  const app = Object.assign(new EventEmitter(), { getPath: () => root, getVersion: () => '0.2.1', isPackaged: true })
+  const imports: Record<string, unknown> = {
+    electron: { app, net: { fetch: () => {} }, shell: { openExternal: async (url: string) => { opened.push(url) } } },
+    'node:path': path, 'node:fs': { mkdtempSync: () => fresh('mas-check'), rmSync: () => {} },
+    './repo-lock': {},
+    './update': {
+      installTarget: () => ({ bundle: path.join(root, 'BetterGit.app'), blocked: null }),
+      latestRelease: () => { throw new Error('GitHub should not be called in MAS') },
+      latestAppStoreRelease: async () => mas,
+      download: async () => {},
+      workFolder: () => fresh('mas-check-stage'), teamOf: async () => null, stage: async () => {},
+    },
+  }
+  runInNewContext(await compiled.outputs[0].text(), {
+    module, exports: module.exports, require: (id: string) => imports[id], process: { ...process, mas: true },
+  })
+  const updater = module.exports.createUpdater((state: unknown) => events.push(state))
+  await updater.check(true)
+  expect(updater.state()).toEqual({ kind: 'available', version: '0.2.2', notes: 'Bug fixes and improvements', source: 'appstore' })
+  await updater.openPage()
+  expect(opened).toEqual(['https://apps.apple.com/us/app/bettergit/id123456789?mt=12'])
 })

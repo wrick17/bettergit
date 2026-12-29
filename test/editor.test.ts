@@ -289,10 +289,12 @@ test('main and preload reject escaped repos but open allowed aliases during Git 
     },
   }, '', { process: { argv } })
   // Only main's launch flag marks an installed release; any other launch is a dev build.
-  await bridge(['--bettergit-packaged'])
+  await bridge(['--bettergit-packaged', '--bettergit-version=0.2.0'])
   expect(api.packaged).toBe(true)
+  expect(api.version).toBe('0.2.0')
   await bridge([])
   expect(api.packaged).toBe(false)
+  expect(api.version).toBe('')
   try {
     const refused = `Not a repository in the sidebar: ${escape}`
     await expect(api.openInEditor(escape)).rejects.toThrow(refused)

@@ -2,6 +2,13 @@
 
 Each release publishes its section below as the GitHub Release notes. Add the section before you push the `v<version>` tag.
 
+## [0.2.1] - 2026-12-29
+
+### New
+- Show the BetterGit app version centered at the bottom of the left sidebar, moving the `Dev` badge out of the top-right toolbar for development builds.
+- Show a compact reload/update button beside the sidebar version with release details on hover when an update is available on GitHub or the Mac App Store.
+- Add an **About** section in Settings with Oglinx developer details, website, copyable contact email, license, source and support links, and privacy policy.
+
 ## [0.2.0] - 2026-12-06
 
 ### New

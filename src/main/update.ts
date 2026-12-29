@@ -28,6 +28,13 @@ export interface Release {
   url: string
   size: number
   sha256: string
+  notes?: string
+}
+
+export interface AppStoreRelease {
+  version: string
+  url: string
+  notes?: string
 }
 
 export type UpdateState =
@@ -35,10 +42,21 @@ export type UpdateState =
   | { kind: 'checking' }
   | { kind: 'current'; version: string }
   // `blocked` says why this copy cannot replace itself; the user then downloads the release by hand.
-  | { kind: 'available'; version: string; blocked?: string }
-  | { kind: 'downloading'; version: string; received: number; total: number }
-  | { kind: 'ready'; version: string }
+  | { kind: 'available'; version: string; blocked?: string; notes?: string; source?: 'github' | 'appstore' }
+  | { kind: 'downloading'; version: string; received: number; total: number; notes?: string }
+  | { kind: 'ready'; version: string; notes?: string }
   | { kind: 'failed'; message: string }
+
+const APP_STORE_LOOKUP = `https://itunes.apple.com/lookup?bundleId=${encodeURIComponent(APP_ID)}`
+const MAX_NOTES_LENGTH = 500
+
+// Keeps hover tooltips concise and readable.
+export function formatReleaseNotes(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const trimmed = raw.replace(/\r\n/g, '\n').trim()
+  if (!trimmed) return undefined
+  return trimmed.length > MAX_NOTES_LENGTH ? `${trimmed.slice(0, MAX_NOTES_LENGTH - 1).trimEnd()}…` : trimmed
+}
 
 // Whether `next` is a higher stable x.y.z than `current`. A prerelease or malformed version on either side is never newer.
 export function isNewer(next: string, current: string): boolean {
@@ -54,7 +72,7 @@ export function isNewer(next: string, current: string): boolean {
 // The update in GitHub's latest-release reply, or null when it is not newer. A newer release without exactly one valid
 // arm64 DMG throws, so the user hears about it and can download by hand.
 export function pickRelease(reply: unknown, current: string): Release | null {
-  const release = reply as { tag_name?: unknown; draft?: unknown; prerelease?: unknown; assets?: unknown }
+  const release = reply as { tag_name?: unknown; draft?: unknown; prerelease?: unknown; assets?: unknown; body?: unknown }
   if (!release || typeof release !== 'object' || release.draft !== false || release.prerelease !== false) return null
   const version = typeof release.tag_name === 'string' && release.tag_name.startsWith('v') ? release.tag_name.slice(1) : ''
   if (!isNewer(version, current)) return null
@@ -66,13 +84,40 @@ export function pickRelease(reply: unknown, current: string): Release | null {
   if (!asset || asset.state !== 'uploaded' || !sha256 || typeof size !== 'number' || !Number.isSafeInteger(size) || size <= 0 || size > MAX_DMG) {
     throw new Error(`BetterGit ${version} has no verifiable download for this Mac.`)
   }
-  return { version, name, url: `https://github.com/${REPO}/releases/download/v${version}/${name}`, size, sha256 }
+  const notes = formatReleaseNotes(release.body)
+  return {
+    version,
+    name,
+    url: `https://github.com/${REPO}/releases/download/v${version}/${name}`,
+    size,
+    sha256,
+    ...(notes ? { notes } : {}),
+  }
 }
 
 export async function latestRelease(fetch: typeof globalThis.fetch, current: string): Promise<Release | null> {
   const response = await fetch(LATEST, { headers: { Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(15_000) })
   if (!response.ok) throw new Error(`GitHub answered ${response.status} to the update check.`)
   return pickRelease(await response.json(), current)
+}
+
+export function pickAppStoreRelease(reply: unknown, current: string): AppStoreRelease | null {
+  const data = reply as { results?: unknown }
+  const first = Array.isArray(data?.results) ? data.results[0] as { bundleId?: unknown; version?: unknown; releaseNotes?: unknown; trackViewUrl?: unknown } : null
+  if (!first || first.bundleId !== APP_ID || typeof first.version !== 'string') return null
+  if (!isNewer(first.version, current)) return null
+  const rawUrl = typeof first.trackViewUrl === 'string' ? first.trackViewUrl : ''
+  const url = /^https:\/\/apps\.apple\.com\//.test(rawUrl) || rawUrl.startsWith('macappstore://')
+    ? rawUrl
+    : 'macappstore://itunes.apple.com/app/bettergit'
+  const notes = formatReleaseNotes(first.releaseNotes)
+  return { version: first.version, url, ...(notes ? { notes } : {}) }
+}
+
+export async function latestAppStoreRelease(fetch: typeof globalThis.fetch, current: string): Promise<AppStoreRelease | null> {
+  const response = await fetch(APP_STORE_LOOKUP, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(15_000) })
+  if (!response.ok) return null
+  return pickAppStoreRelease(await response.json(), current)
 }
 
 // The installed app running `exe` (its Contents/MacOS/<name>), at its real path, and why it cannot replace itself there, or

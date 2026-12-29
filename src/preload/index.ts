@@ -17,10 +17,14 @@ import type { ConflictDocument, ConflictPreview, ConflictReset, ConflictResetRes
 // The renderer gets named functions only. It never sees ipcRenderer or Node APIs.
 const invoke = (channel: string, ...args: unknown[]) => ipcRenderer.invoke(channel, ...args)
 
+const versionFlag = '--bettergit-version='
+const versionArg = process.argv.find((arg) => arg.startsWith(versionFlag))
+
 const api = {
   // Packaged means an installed release; anything else, even a production build run unpackaged, is a dev build.
   packaged: process.argv.includes('--bettergit-packaged'),
   mas: Boolean((process as { mas?: boolean }).mas),
+  version: versionArg ? versionArg.slice(versionFlag.length) : '',
   getConfig: () => invoke('config:get'),
   updateConfig: (patch: unknown) => invoke('config:update', patch),
   pickSandboxAccess: (kind: SandboxAccessKind) => invoke('sandbox:pick', kind) as Promise<AppConfig>,

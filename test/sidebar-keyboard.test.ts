@@ -168,10 +168,11 @@ test('rows never move across parents', () => {
   expect(treeOrder.moveSibling(['/a', '/b'], '/a', '/a', true)).toBeNull()
 })
 
-function sidebar(onDrop: (event: any) => unknown = () => {}) {
+function sidebar(onDrop: (event: any) => unknown = () => {}, extra: Record<string, unknown> = {}) {
   return components.Sidebar({
     tree: workspace, config: { hidden: [], collapsed: [] }, selected: null, onDrop,
     fold: { pane: { current: null }, paneHandlers: {}, folded: false, held: false },
+    ...extra,
   }) as any
 }
 
@@ -247,4 +248,32 @@ test('a repo row shows commits to push and to pull, and a folder row opens its m
   const more = find(components.TreeItem({ ...row(folder).props, onContext: (...args: unknown[]) => opened.push(args) }), (props) => props.className === 'row-more')
   more.onClick({ stopPropagation() {}, currentTarget: { getBoundingClientRect: () => ({ left: 10, bottom: 30 }) } })
   expect(opened).toEqual([[folder, 10, 30]])
+})
+
+test('the sidebar footer shows the app version and dev badge when provided and hides otherwise', () => {
+  expect(find(sidebar(), (props) => props.className === 'sidebar-foot')).toBeUndefined()
+  const footer = find(sidebar(() => {}, { version: '0.2.1', isDev: true }), (props) => props.className === 'sidebar-foot')
+  expect(footer).toBeDefined()
+  const label = find(footer.children, (props) => props.className === 'sidebar-version')
+  expect(label?.title).toBe('BetterGit v0.2.1')
+  expect(label?.children).toEqual(['v', '0.2.1'])
+  const badge = find(footer.children, (props) => props.className === 'build-label')
+  expect(badge?.children).toBe('Dev')
+  const prod = find(sidebar(() => {}, { version: '0.2.1', isDev: false }), (props) => props.className === 'sidebar-foot')
+  expect(find(prod.children, (props) => props.className === 'build-label')).toBeUndefined()
+})
+
+test('the sidebar footer shows a reload update control with hover release details', () => {
+  const clicked: string[] = []
+  const footer = find(sidebar(() => {}, {
+    version: '0.2.1',
+    update: { kind: 'available', version: '0.2.2', notes: 'Added sidebar updates.', source: 'appstore' },
+    onUpdateAction: () => clicked.push('update'),
+  }), (props) => props.className === 'sidebar-foot')
+  const updateEl = find(footer.children, (props) => props.update?.version === '0.2.2')
+  expect(updateEl).toBeDefined()
+  expect(updateEl.update.notes).toBe('Added sidebar updates.')
+  expect(updateEl.update.source).toBe('appstore')
+  updateEl.onAction()
+  expect(clicked).toEqual(['update'])
 })

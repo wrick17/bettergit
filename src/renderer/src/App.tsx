@@ -27,6 +27,7 @@ import { runBatch, runRefresh } from './batch-status'
 import { notify, notifyFailure, resolveFetchFailures, TOAST_MS } from './notifications'
 import { NotificationHub } from './NotificationHub'
 import { UpdateStatus } from './UpdateStatus'
+import type { UpdateState } from '../../main/update'
 import { setLanguageOverrides } from './prefs'
 import { loadSession, saveSession } from './session'
 import { FindBar } from './FindBar'
@@ -134,6 +135,28 @@ export function App() {
     snapshot: () => api.repoLocks(),
     subscribe: (listener) => api.onEvent('repo:locks', (payload) => listener(payload as RepoLockSnapshot)),
   }, reportError), [])
+
+  const [updateState, setUpdateState] = useState<UpdateState>({ kind: 'idle' })
+
+  useEffect(() => {
+    if (typeof api.onEvent !== 'function' || typeof api.updateState !== 'function') return
+    const off = api.onEvent('update:state', (payload) => setUpdateState(payload as UpdateState))
+    void api.updateState().then(setUpdateState).catch(() => {})
+    return off
+  }, [])
+
+  const handleUpdateAction = useCallback(() => {
+    if (updateState.kind === 'ready') {
+      void api.installUpdate().then((refused) => { if (refused) reportError(refused, 'Installing update') })
+      return
+    }
+    if (updateState.kind !== 'available') return
+    if (updateState.source === 'appstore' || api.mas || updateState.blocked) {
+      void api.openUpdatePage().catch((failure: unknown) => reportError(failure, 'Opening update page'))
+    } else {
+      void api.downloadUpdate().catch((failure: unknown) => reportError(failure, 'Downloading update'))
+    }
+  }, [updateState, reportError])
 
   useEffect(() => {
     api.getConfig().then(setConfig).then(refreshTree).catch((failure: unknown) => reportError(failure, 'Loading repositories'))
@@ -332,6 +355,10 @@ export function App() {
       <FindBar open={find.open} focusKey={find.focus} onClose={() => setFind((prev) => ({ ...prev, open: false }))} />
         <Sidebar
           fold={sidebarFold}
+          version={api.version}
+          isDev={api.packaged !== true}
+          update={updateState}
+          onUpdateAction={handleUpdateAction}
           tree={tree}
           dirty={dirty}
           config={config}
@@ -604,8 +631,6 @@ function RepoPane({ titlebar, repo, editorApp, terminalApp, tab, onTab, sidebarO
               </span>
             )}
           </div>
-          {/* Only a development run is labelled; an installed release shows nothing. */}
-          {api.packaged !== true && <span className="build-label" title="Development build, not packaged">Dev</span>}
           <div className="toolbar-actions">
             <ActionsMenu items={repoItems({
               repo: repo.path, status, busy, run, onTab, onNote: setNote, onError, onDialog: setDialog,
