@@ -250,11 +250,30 @@ test('a repo row shows commits to push and to pull, and a folder row opens its m
   expect(opened).toEqual([[folder, 10, 30]])
 })
 
-test('the sidebar footer shows the app version when provided and hides it otherwise', () => {
+test('the sidebar footer shows the app version and dev badge when provided and hides otherwise', () => {
   expect(find(sidebar(), (props) => props.className === 'sidebar-foot')).toBeUndefined()
-  const footer = find(sidebar(() => {}, { version: '0.2.0' }), (props) => props.className === 'sidebar-foot')
+  const footer = find(sidebar(() => {}, { version: '0.2.1', isDev: true }), (props) => props.className === 'sidebar-foot')
   expect(footer).toBeDefined()
   const label = find(footer.children, (props) => props.className === 'sidebar-version')
-  expect(label?.title).toBe('BetterGit v0.2.0')
-  expect(label?.children).toEqual(['v', '0.2.0'])
+  expect(label?.title).toBe('BetterGit v0.2.1')
+  expect(label?.children).toEqual(['v', '0.2.1'])
+  const badge = find(footer.children, (props) => props.className === 'build-label')
+  expect(badge?.children).toBe('Dev')
+  const prod = find(sidebar(() => {}, { version: '0.2.1', isDev: false }), (props) => props.className === 'sidebar-foot')
+  expect(find(prod.children, (props) => props.className === 'build-label')).toBeUndefined()
+})
+
+test('the sidebar footer shows a reload update control with hover release details', () => {
+  const clicked: string[] = []
+  const footer = find(sidebar(() => {}, {
+    version: '0.2.1',
+    update: { kind: 'available', version: '0.2.2', notes: 'Added sidebar updates.', source: 'appstore' },
+    onUpdateAction: () => clicked.push('update'),
+  }), (props) => props.className === 'sidebar-foot')
+  const updateEl = find(footer.children, (props) => props.update?.version === '0.2.2')
+  expect(updateEl).toBeDefined()
+  expect(updateEl.update.notes).toBe('Added sidebar updates.')
+  expect(updateEl.update.source).toBe('appstore')
+  updateEl.onAction()
+  expect(clicked).toEqual(['update'])
 })

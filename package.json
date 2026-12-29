@@ -6,7 +6,7 @@
   "description": "Mac-only Git client with a multi-repo sidebar, inspired by Sublime Merge.",
   "main": "./out/main/index.js",
   "scripts": {
-    "dev": "electron-vite dev",
+    "dev": "electron-vite dev -- --user-data-dir=.dev/user-data",
     "build": "electron-vite build",
     "dist": "electron-vite build && electron-builder --mac dmg --arm64 --publish never",
     "mas": "scripts/build-mas.sh store",

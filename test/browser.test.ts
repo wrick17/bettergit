@@ -1886,18 +1886,20 @@ test.skipIf(!playwright)('repo rows fetch, pull and refresh their own repo, the 
     // In step with its upstream, the header shows no arrows. A count of commits to pull shows alone.
     await page.waitForFunction(() => document.querySelector('.branch-pill')?.textContent?.includes('main'), undefined, { timeout: 2000 })
     expect(await sync()).toEqual([])
-    // An unpackaged run shows a small Dev label just left of the actions capsule, inside the toolbar, with nothing cut off.
+    // An unpackaged run shows the Dev label in the sidebar footer, not in the toolbar.
     expect(await page.evaluate(() => {
-      const label = document.querySelector('.toolbar .build-label') as HTMLElement
-      const capsule = label.nextElementSibling as HTMLElement
-      const box = label.getBoundingClientRect(), group = capsule.getBoundingClientRect(), bar = label.closest('.toolbar')!.getBoundingClientRect()
-      const gap = group.left - box.right
+      const label = document.querySelector('.sidebar-foot .build-label') as HTMLElement | null
+      const foot = document.querySelector('.sidebar-foot') as HTMLElement | null
+      const inToolbar = document.querySelector('.toolbar .build-label')
+      if (!label || !foot) return { text: null, inside: false, inToolbar: Boolean(inToolbar), whole: false }
+      const box = label.getBoundingClientRect(), bar = foot.getBoundingClientRect()
       return {
-        text: label.textContent, beside: capsule.classList.contains('toolbar-actions') && gap > 0 && gap <= 12,
-        inside: box.left >= bar.left && group.right <= bar.right, whole: label.scrollWidth <= label.clientWidth,
-        small: box.height < group.height, aligned: Math.abs((box.top + box.bottom) - (group.top + group.bottom)) <= 1,
+        text: label.textContent,
+        inside: box.left >= bar.left && box.right <= bar.right && box.top >= bar.top && box.bottom <= bar.bottom,
+        inToolbar: Boolean(inToolbar),
+        whole: label.scrollWidth <= label.clientWidth,
       }
-    })).toEqual({ text: 'Dev', beside: true, inside: true, whole: true, small: true, aligned: true })
+    })).toEqual({ text: 'Dev', inside: true, inToolbar: false, whole: true })
     await page.evaluate(() => { const w = window as any; w.rows.status.behind = 3; w.rows.listeners['repos:changed']({ repos: ['/p/b'], tree: false }) })
     await page.waitForFunction(() => document.querySelector('.toolbar .sync'), undefined, { timeout: 2000 })
     expect(await sync()).toEqual(['3 commits to pull from origin/main'])
