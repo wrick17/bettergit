@@ -110,9 +110,45 @@ export async function unstagePaths(repo: string, paths: string[], hasHead: boole
   await git(repo, ['--literal-pathspecs', 'restore', '--staged', '--', ...new Set([...paths, ...originals])])
 }
 
-// Discards worktree changes for tracked files. Callers must confirm with the user first.
+// Discards worktree changes for tracked files and submodules. Callers must confirm with the user first.
 export async function discardPaths(repo: string, paths: string[]): Promise<void> {
-  if (paths.length) await git(repo, ['--literal-pathspecs', 'restore', '--', ...paths])
+  if (!paths.length) return
+  const status = await readStatus(repo)
+  const submodules = new Set(status.changes.filter((change) => change.unstaged && change.submodule).map((change) => change.path))
+  const regularPaths = paths.filter((file) => !submodules.has(file))
+  const submodulePaths = paths.filter((file) => submodules.has(file))
+  if (regularPaths.length) {
+    await git(repo, ['--literal-pathspecs', 'restore', '--', ...regularPaths])
+  }
+  if (submodulePaths.length) {
+    try {
+      await git(repo, ['--literal-pathspecs', 'submodule', 'update', '--force', '--checkout', '--', ...submodulePaths])
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (message.includes('No submodule mapping found')) {
+        throw new Error(`Could not discard submodule changes because it has no entry in .gitmodules (${submodulePaths.join(', ')}).`)
+      }
+      if (/clone of|Failed to clone|Could not read from remote|Authentication failed|could not resolve host/i.test(message)) {
+        throw new Error(`Could not restore submodule from its remote (${submodulePaths.join(', ')}). Check your network connection or Git credentials.`)
+      }
+      throw error
+    }
+    const after = await git(repo, ['--literal-pathspecs', 'status', '--porcelain=v2', '-z', '--', ...submodulePaths], { optionalLocks: true })
+    const remaining = after.split('\0').filter((record) => record.startsWith('1 ')).map((record) => {
+      const fields = record.split(' ')
+      let index = -1
+      for (let i = 0; i < 8; i++) index = record.indexOf(' ', index + 1)
+      return { sub: fields[2] ?? '', path: record.slice(index + 1) }
+    }).filter((entry) => entry.sub.startsWith('S'))
+    const dirtyUntracked = remaining.filter((entry) => entry.sub[3] === 'U').map((entry) => entry.path)
+    if (dirtyUntracked.length) {
+      throw new Error(`Submodule still has untracked files (${dirtyUntracked.join(', ')}). Discard resets tracked files and the commit pointer, not untracked files.`)
+    }
+    if (remaining.length) {
+      const unmapped = remaining.map((entry) => entry.path)
+      throw new Error(`Could not discard submodule changes because it is not initialized or has no entry in .gitmodules (${unmapped.join(', ')}).`)
+    }
+  }
 }
 
 // Deletes one untracked file. Callers must confirm with the user first. It is checked again here, under the repo lock:

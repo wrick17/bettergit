@@ -754,7 +754,10 @@ export function ChangesView({ repo, status, revision, listOpen, detailOpen: deta
     const paths = [change.kind === 'renamed' ? change.originalPath : undefined, path].filter((name): name is string => !!name)
     const stage = async () => { if (await confirmDropEdits(repo, [path])) void togglePath(path, true) }
     const discardFile = async () => {
-      if (await confirmOverBlur(`Discard the unstaged changes to ${path}?\n\nThe file goes back to its staged version, or to the last commit when nothing is staged. This cannot be undone.`)) void discardPath(path)
+      const prompt = change.submodule
+        ? `Discard the unstaged changes to submodule ${path}?\n\nTracked files and the commit pointer will be reset with --force. Untracked files inside the submodule are left alone. This cannot be undone.`
+        : `Discard the unstaged changes to ${path}?\n\nThe file goes back to its staged version, or to the last commit when nothing is staged. This cannot be undone.`
+      if (await confirmOverBlur(prompt)) void discardPath(path)
     }
     const deleteFile = async () => {
       if (await confirmOverBlur(`Delete the untracked file ${path}?\n\nIt is not in Git, so it cannot be restored.`)) void deletePath(path)
