@@ -10,6 +10,7 @@
     "build": "electron-vite build",
     "dist": "electron-vite build && electron-builder --mac dmg --arm64 --publish never",
     "mas": "scripts/build-mas.sh store",
+    "mas:upload": "scripts/upload-mas.sh",
     "mas:dev": "scripts/build-mas.sh dev",
     "release:mac": "scripts/release-mac.sh",
     "start": "electron-vite preview",
