@@ -36,6 +36,7 @@ interface SidebarProps {
   // Folded into a strip that shows `stripLabel`. A held fold opens the full sidebar in flow beside the content.
   fold: FoldHold<HTMLElement>
   stripLabel?: string
+  version?: string
 }
 
 interface ContextState {
@@ -203,6 +204,12 @@ export function Sidebar(props: SidebarProps) {
           </>
         )}
       </div>
+
+      {props.version && (
+        <div className="sidebar-foot">
+          <span className="sidebar-version" title={`BetterGit v${props.version}`}>v{props.version}</span>
+        </div>
+      )}
 
       {/* Portalled to the body: the sidebar's backdrop filter would otherwise clip and offset the fixed menu. */}
       {context && createPortal(

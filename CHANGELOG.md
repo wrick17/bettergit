@@ -2,6 +2,11 @@
 
 Each release publishes its section below as the GitHub Release notes. Add the section before you push the `v<version>` tag.
 
+## [0.2.1] - 2026-12-29
+
+### New
+- Show the BetterGit app version at the bottom of the left sidebar.
+
 ## [0.2.0] - 2026-12-06
 
 ### New

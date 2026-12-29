@@ -332,6 +332,7 @@ export function App() {
       <FindBar open={find.open} focusKey={find.focus} onClose={() => setFind((prev) => ({ ...prev, open: false }))} />
         <Sidebar
           fold={sidebarFold}
+          version={api.version}
           tree={tree}
           dirty={dirty}
           config={config}

@@ -693,8 +693,11 @@ function createWindow() {
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
-      // The sandboxed preload cannot read app.isPackaged, so main hands it over as a launch flag.
-      additionalArguments: app.isPackaged ? ['--bettergit-packaged'] : [],
+      // The sandboxed preload cannot read app.isPackaged or app.getVersion(), so main hands them over as launch flags.
+      additionalArguments: [
+        ...(app.isPackaged ? ['--bettergit-packaged'] : []),
+        `--bettergit-version=${app.getVersion()}`,
+      ],
     },
   })
   mainWindow = window
