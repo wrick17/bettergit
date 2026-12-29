@@ -2,6 +2,16 @@
 
 Each release publishes its section below as the GitHub Release notes. Add the section before you push the `v<version>` tag.
 
+## [0.2.2] - 2026-12-29
+
+### Fixed
+- Discard now resets unstaged Git submodules (moved HEAD, dirty tracked files, or deleted folders) using `git submodule update --force --checkout`, leaves untracked files inside submodules untouched, and reports clear errors when a gitlink has no `.gitmodules` entry or cannot be restored. (#96)
+- Opening a tracked Git submodule folder in an external editor now works while plain directories and untracked nested repositories remain rejected. (#96)
+- Fixed Mac App Store `.pkg` upload validation error (`90255`) in CI by making the embedded provisioning profile world-readable (`0644`). (#97)
+
+### New
+- Added `bun run mas:upload` helper script to build, sign, and upload Mac App Store packages locally. (#97)
+
 ## [0.2.1] - 2026-12-29
 
 ### New
