@@ -103,8 +103,33 @@ export async function openWithApp(app: InstalledApp, absPath: string): Promise<v
   }
 }
 
+// Resolves a target inside the repo for launching in an external editor: regular files, or submodule folders (.git).
+export async function resolveOpenTarget(repo: string, relPath: string): Promise<string> {
+  if (typeof relPath !== 'string' || !relPath || relPath.includes('\0') || path.isAbsolute(relPath)) {
+    throw new Error(`Invalid file path: ${relPath}`)
+  }
+  let target: string
+  try {
+    target = await fs.realpath(path.join(repo, relPath))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new Error(`Not in the working copy: ${relPath}`)
+    throw error
+  }
+  const root = await fs.realpath(repo)
+  if (!target.startsWith(root + path.sep)) throw new Error(`Path leaves the repository: ${relPath}`)
+  const info = await fs.stat(target)
+  if (info.isFile()) return target
+  if (info.isDirectory()) {
+    try {
+      await fs.lstat(path.join(target, '.git'))
+      return target
+    } catch {}
+  }
+  throw new Error(`Not a regular file: ${relPath}`)
+}
+
 export async function openFileInApp(app: InstalledApp, repo: string, relPath: string): Promise<void> {
-  await openWithApp(app, await resolveFileTarget(repo, relPath))
+  await openWithApp(app, await resolveOpenTarget(repo, relPath))
 }
 
 export async function openRepoInApp(app: InstalledApp, repo: string): Promise<void> {

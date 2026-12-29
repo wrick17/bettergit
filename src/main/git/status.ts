@@ -15,6 +15,7 @@ export interface FileChange {
   staged: boolean
   unstaged: boolean
   conflicted: boolean
+  submodule?: boolean
 }
 
 export interface RepoStatus {
@@ -67,10 +68,12 @@ export function parseStatus(output: string): RepoStatus {
       status.ahead = Number(ahead.slice(1))
       status.behind = Math.abs(Number(behind))
     } else if (record.startsWith('1 ')) {
-      status.changes.push(...entryChanges(afterSpaces(record, 8), record.split(' ')[1]))
+      const fields = record.split(' ')
+      status.changes.push(...entryChanges(afterSpaces(record, 8), fields[1], undefined, isSubmoduleEntry(fields)))
     } else if (record.startsWith('2 ')) {
       const originalPath = records[++index]
-      status.changes.push(...entryChanges(afterSpaces(record, 9), record.split(' ')[1], originalPath))
+      const fields = record.split(' ')
+      status.changes.push(...entryChanges(afterSpaces(record, 9), fields[1], originalPath, isSubmoduleEntry(fields)))
     } else if (record.startsWith('u ')) {
       status.changes.push({ path: afterSpaces(record, 10), kind: 'unmerged', staged: false, unstaged: true, conflicted: true })
     } else if (record.startsWith('? ')) {
@@ -87,11 +90,16 @@ function afterSpaces(record: string, count: number): string {
   return record.slice(index + 1)
 }
 
+function isSubmoduleEntry(fields: string[]): boolean {
+  const sub = fields[2] ?? ''
+  return sub.startsWith('S') || fields[3] === '160000' || fields[4] === '160000' || fields[5] === '160000'
+}
+
 // XY: X is the index (staged) side, Y is the worktree (unstaged) side. '.' means unchanged.
-function entryChanges(path: string, xy: string, originalPath?: string): FileChange[] {
+function entryChanges(path: string, xy: string, originalPath?: string, submodule = false): FileChange[] {
   const [x, y] = xy
   const kindOf = (code: string) => KIND[code] ?? 'modified'
-  const base = { path, originalPath, conflicted: false }
+  const base = { path, originalPath, conflicted: false, ...(submodule ? { submodule: true } : {}) }
   const changes: FileChange[] = []
   if (x !== '.') changes.push({ ...base, kind: kindOf(x), staged: true, unstaged: false })
   if (y !== '.') changes.push({ ...base, kind: kindOf(y), staged: false, unstaged: true })

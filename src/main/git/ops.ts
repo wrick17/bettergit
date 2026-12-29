@@ -110,9 +110,27 @@ export async function unstagePaths(repo: string, paths: string[], hasHead: boole
   await git(repo, ['--literal-pathspecs', 'restore', '--staged', '--', ...new Set([...paths, ...originals])])
 }
 
-// Discards worktree changes for tracked files. Callers must confirm with the user first.
+// Discards worktree changes for tracked files and submodules. Callers must confirm with the user first.
 export async function discardPaths(repo: string, paths: string[]): Promise<void> {
-  if (paths.length) await git(repo, ['--literal-pathspecs', 'restore', '--', ...paths])
+  if (!paths.length) return
+  const status = await readStatus(repo)
+  const submodules = new Set(status.changes.filter((change) => change.unstaged && change.submodule).map((change) => change.path))
+  const regularPaths = paths.filter((file) => !submodules.has(file))
+  const submodulePaths = paths.filter((file) => submodules.has(file))
+  if (regularPaths.length) {
+    await git(repo, ['--literal-pathspecs', 'restore', '--', ...regularPaths])
+  }
+  if (submodulePaths.length) {
+    try {
+      await git(repo, ['--literal-pathspecs', 'submodule', 'update', '--init', '--force', '--checkout', '--', ...submodulePaths])
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (message.includes('No submodule mapping found')) {
+        throw new Error(`Could not discard submodule changes because it has no entry in .gitmodules (${submodulePaths.join(', ')}).`)
+      }
+      throw error
+    }
+  }
 }
 
 // Deletes one untracked file. Callers must confirm with the user first. It is checked again here, under the repo lock:
