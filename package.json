@@ -13,6 +13,7 @@
     "mas:upload": "scripts/upload-mas.sh",
     "mas:dev": "scripts/build-mas.sh dev",
     "release:mac": "scripts/release-mac.sh",
+    "dmg:release": "scripts/release-dmg-local.sh",
     "start": "electron-vite preview",
     "test": "bun test",
     "typecheck": "tsc --noEmit -p tsconfig.json",
